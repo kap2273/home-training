@@ -3,6 +3,8 @@ import * as P from './planner.js';
 import * as flat from './figure.js';
 import * as body from './body.js';
 import { MUSCLES } from './moves.js';
+import './gymmoves.js';
+import gymScreens from './gymscreens.js';
 
 const $ = s => document.querySelector(s), app = $('#app'), tabs = $('#tabs'), dlg = $('#dlg');
 const KEY = 'home-training';
@@ -17,16 +19,16 @@ const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${{
   Today: '<circle cx="12" cy="12" r="9"/><path d="M10 8.6v6.8l5.4-3.4z"/>', Plan: '<circle cx="5.5" cy="18.5" r="2"/><circle cx="18.5" cy="5.5" r="2"/><path d="M7.5 18.5H16a3.2 3.2 0 0 0 0-6.4H8a3.2 3.2 0 0 1 0-6.5h8.5"/>',
   Exercises: '<path d="M7 7v10M4 9.5v5M17 7v10M20 9.5v5M7 12h10"/>', Progress: '<path d="M4 19h16M6.5 15v-3M12 15V8M17.5 15V5"/>', voice: '<path d="M4 10v4h3.5l4.5 3.8V6.2L7.5 10zM15.5 9.2a4 4 0 0 1 0 5.6M18 6.800a7.4 7.4 0 0 1 0 10.4"/>',
   Profile: '<circle cx="12" cy="8.2" r="3.7"/><path d="M4.8 20c.8-3.7 3.7-5.6 7.2-5.6s6.4 1.900 7.200 5.6"/>',
-  x: '<path d="M6 6l12 12M18 6L6 18"/>', pause: '<path d="M9 6v12M15 6v12"/>', go: '<path d="M9 5l7 7-7 7"/>' }[n]}</svg>`;
+  list: '<path d="M9 7h10M9 12h10M9 17h10M5 7h.01M5 12h.01M5 17h.01"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>', pause: '<path d="M9 6v12M15 6v12"/>', go: '<path d="M9 5l7 7-7 7"/>' }[n]}</svg>`;
 
 // ---------- The 3D person (simple drawings are the fallback if a phone can't show 3D) ----------
 const STAND = { id: 'stand', name: 'your body', p: [0] };
 const me = () => S.profile ? P.look(S.profile, S.body.gain) : { sex: 'female', base: .12, m: {}, w: .35 };
 const fig = {
   stop() { body.ok() ? body.stop() : flat.stop(); },
-  play(el, ex, look = me(), glow = MUSCLES[ex.id] || {}, o) { if (body.ok()) body.play(el, ex, look, glow, o); else if (ex !== STAND) flat.play(el, ex); },
+  play(el, ex, look = me(), glow = MUSCLES[ex.id] || {}, o) { if (body.ok()) body.play(el, ex, look, glow, o); else if (ex !== STAND && ex.p) flat.play(el, ex); },
 };
-const thumb = (id, big = '') => body.ok() ? `<img class="thumb" data-snap="${id}" data-big="${big}" alt="">` : `<span class="thumb">${flat.still(EX[id], 1)}</span>`;
+const thumb = (id, big = '') => body.ok() ? `<img class="thumb" data-snap="${id}" data-big="${big}" alt="">` : `<span class="thumb">${EX[id] ? flat.still(EX[id], 1) : ''}</span>`;
 const waiting = [], seen = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { seen.unobserve(e.target); if (waiting.push(e.target) === 1) requestAnimationFrame(nextThumb); } }, { rootMargin: '300px' });
 function nextThumb() { const i = waiting.shift(); if (i?.isConnected) i.src = body.snap(i.dataset.snap, me(), MUSCLES[i.dataset.snap], ...(i.dataset.big ? [184, 160] : [])); if (waiting.length) requestAnimationFrame(nextThumb); }
 const thumbs = root => root.querySelectorAll('[data-snap]:not([src])').forEach(i => seen.observe(i));
@@ -34,14 +36,16 @@ const works = id => { const n = Object.entries(MUSCLES[id]).sort((a, b) => b[1] 
 
 function show(html, { full = false, tab = '' } = {}) {
   clearInterval(timer); fig.stop(); revive = null; waiting.length = 0;
-  app.className = full ? 'full' : ''; if (!full) { void app.offsetWidth; app.className = 'enter'; } app.innerHTML = html;
+  app.className = full ? 'full' : ''; if (!full) { void app.offsetWidth; app.className = 'enter'; } app.innerHTML = (MODED.includes(tab) ? `<div class="seg wide" id="mode" role="group" aria-label="Where you train">${[['home', 'Home'], ['gym', 'Gym']].map(([v, n]) => `<button data-mode="${v}" aria-pressed="${(S.mode === 'gym') === (v === 'gym')}">${n}</button>`).join('')}</div>` : '') + html;
+  if (MODED.includes(tab)) on('[data-mode]', b => { if ((S.mode || 'home') === b.dataset.mode) return; S.mode = b.dataset.mode; save(); TABS[tab](); $(`[data-mode=${S.mode}]`).focus({ preventScroll: true }); });
   thumbs(app); tabs.hidden = !tab;
   if (tab) tabs.innerHTML = ['Today', 'Plan', 'Exercises', 'Progress', 'Profile'].map(t => `<button data-tab="${t}" ${t === tab ? 'aria-current="page"' : ''}>${icon(t)}${t}</button>`).join('');
   scrollTo(0, 0);
   const h = app.querySelector('h1'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
 }
 const on = (sel, fn, root = app) => root.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => fn(b)));
-tabs.addEventListener('click', e => { const t = e.target.closest('[data-tab]')?.dataset.tab; if (t) ({ Today, Plan, Exercises, Progress, Profile })[t](); });
+const TABS = { Today, Plan, Exercises, Progress, Profile }, MODED = ['Today', 'Plan', 'Exercises', 'Progress'], inGym = () => S.mode === 'gym';
+tabs.addEventListener('click', e => { const t = e.target.closest('[data-tab]')?.dataset.tab; if (t) TABS[t](); });
 
 function modal(html, after) { dlg.innerHTML = `<div class="stack gap">${html}</div>`; if (!dlg.open) dlg.showModal(); thumbs(dlg); on('[data-close]', () => dlg.close(), dlg); after?.(); }
 const notice = (t, m) => modal(`<h2>${t}</h2><p class="mute">${m}</p><button class="btn" data-close>OK</button>`);
@@ -170,12 +174,14 @@ function mainList(w) {
 }
 /** The muscles a workout trains hardest, for the orange highlight. */
 const worked = w => { const g = {}; for (const m of w.main) for (const [k, v] of Object.entries(MUSCLES[m.id] || {})) if (v >= .7) g[k] = Math.max(g[k] || 0, v); return g; };
-function week() {
-  const now = P.today(), first = P.addDays(now, -((P.parse(now).getDay() + 6) % 7)), done = new Set(S.history.map(h => h.date)), plan = new Set(P.schedule(S, 7).map(x => x.date < now ? now : x.date));
+const gymToday = () => S.gym?.history.at(-1)?.date === P.today();
+function week(atGym = false) {
+  const now = P.today(), first = P.addDays(now, -((P.parse(now).getDay() + 6) % 7)), done = new Set([...S.history, ...(S.gym?.history || [])].map(h => h.date)), plan = new Set(atGym ? [] : P.schedule(S, 7).map(x => x.date < now ? now : x.date));
   return `<ol class="week" aria-label="This week">${[0, 1, 2, 3, 4, 5, 6].map(i => { const d = P.addDays(first, i), n = P.parse(d), is = done.has(d) ? 'done' : plan.has(d) ? 'plan' : ''; return `<li class="${is} ${d === now ? 'now' : ''}" aria-label="${fmt(d)}${is === 'done' ? ', workout done' : is ? ', workout planned' : ''}"><span aria-hidden="true">${DAYN[n.getDay()].slice(0, 3)}</span><i aria-hidden="true">${n.getDate()}</i></li>`; }).join('')}</ol>`;
 }
 function Today() {
-  const now = P.today(), next = P.schedule(S, 1)[0], due = next.date <= now, short = S.short === now, w = workout(next.index, short), finished = S.history.at(-1)?.date === now;
+  if (inGym()) return gym.Today();
+  const now = P.today(), next = P.schedule(S, 1)[0], due = next.date <= now, short = S.short === now, w = workout(next.index, short), finished = S.history.at(-1)?.date === now || gymToday();
   const run = S.run, glow = due ? worked(w) : {}, lit = Object.keys(glow).map(k => P.MUSCLE_NAMES[k].toLowerCase());
   show(`${week()}
     ${body.ok() ? `<div class="studio"><div class="stage hero"></div><div class="seg" role="group" aria-label="Your body">${[['Start', 'Day 1'], ['Now', 'Now'], ['Goal', 'Goal']].map(([v, n]) => `<button data-look="${v}" aria-pressed="${v === 'Now'}">${n}</button>`).join('')}</div></div>` : ''}
@@ -205,6 +211,7 @@ function growth() {
 }
 let goalShown = '';
 function Plan() {
+  if (inGym()) return gym.Plan();
   const p = S.profile, all = P.goalPlans(p, S.levels), many = all.length > 1, g = all.find(x => x.key === goalShown) || all[0]; goalShown = g.key;
   const rows = P.schedule(S, 7).map(x => ({ ...x, w: workout(x.index) })), sets = P.weekSets(p, S.levels, S.done), now = P.today();
   const load = [['push', 'Chest, shoulders, triceps'], ['pull', 'Back and biceps'], ['legs', 'Legs and glutes'], ['core', 'Core'], ['skill', 'Skill practice']].filter(([k]) => sets[k]);
@@ -220,6 +227,7 @@ function Plan() {
 }
 let group = '';
 function Exercises() {
+  if (inGym()) return gym.Exercises();
   const seen = new Set(), sets = [...Object.entries(CHAINS).map(([c, ids]) => [c, GROUPS[c], ids.filter(i => !seen.has(i) && seen.add(i))]), ['mob', 'Warm-up and stretches', Object.values(EX).filter(e => e.mob).map(e => e.id)]].filter(x => x[2].length);
   const p = S.profile, tile = id => { const e = EX[id], ok = P.usable(p, id); return `<button class="tile ${ok ? '' : 'off'}" data-ex="${id}">${thumb(id, 1)}<span><b>${e.name}</b>${ok ? '' : `<span class="mute small">${e.equip && !p.equipment.includes(e.equip) ? 'Needs equipment' : 'Left out for you'}</span>`}</span></button>`; };
   const list = () => sets.filter(x => !group || x[0] === group).map(([, n, ids]) => `<section class="stack gap"><h2>${n}</h2><div class="tiles">${ids.map(tile).join('')}</div></section>`).join('');
@@ -258,6 +266,7 @@ function Profile() {
 // ---------- Progress ----------
 const num = x => `<b class="num">${x}</b>`;
 function Progress() {
+  if (inGym()) return gym.Progress();
   const p = S.profile, h = S.history, best = {};
   for (const w of h) for (const x of w.log) if (x.done > 0) { const b = best[x.id] ||= { first: x.done, top: 0, date: w.date }; if (x.done > b.top) { b.top = x.done; b.date = w.date; } }
   const rows = Object.entries(best).sort((a, b) => (b[1].top - b[1].first) / b[1].first - (a[1].top - a[1].first) / a[1].first), short = (id, n) => `${n} ${EX[id].type === 'hold' ? 'sec' : n === 1 ? 'rep' : 'reps'}`, t = S.tests, a = t[0], z = t.at(-1), tl = P.testList(p), next = P.addDays(z.date, P.TEST_EVERY);
@@ -357,10 +366,17 @@ function cue(s, r) {
   say(`${s.set > 1 && prev?.id === s.id ? `Set ${s.set}. ` : `${e.name}${s.set > 1 ? `, set ${s.set}` : ''}. `}${s.side ? `${s.side}. ` : ''}${how}${s.set === 1 && s.chain && e.type === 'reps' ? ` ${e.cues[0]}` : ''}`);
 }
 async function wake() { try { lock = await navigator.wakeLock?.request('screen'); } catch {} }
-const inPlayer = () => S.run && app.classList.contains('full') && !S.run.paused;
+const inPlayer = () => app.classList.contains('full') && (S.run ? !S.run.paused : S.gym?.run);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && inPlayer()) { wake(); ac?.resume(); } });
 
 function begin(w) { audio(); wake(); lastSaid = ''; S.run = { name: w.short ? `${w.name}, short` : w.name, light: w.light, steps: w.steps, short: !!w.short, i: 0, log: [], elapsed: 0, t: null, paused: false }; last = Date.now(); enter(0); }
+/** The goal skills that fit in five minutes after a gym workout. */
+const skillPicks = () => P.goalsOf(S.profile).map(k => GOALS[k]).filter(g => P.SKILLS.includes(g.chain) && P.ready(S.profile, S.levels, g.chain)).map(g => ({ chain: g.chain, ...P.current(S.profile, S.levels, g.chain) })).filter((x, i, a) => x.id && a.findIndex(y => y.chain === x.chain) === i).slice(0, 2);
+function practice() {
+  const list = skillPicks(), steps = [];
+  for (let n = 1; n <= (list.length > 1 ? 2 : 3); n++) for (const m of list) steps.push(...P.setSteps({ kind: 'work', id: m.id, chain: m.chain, target: m.target, phase: 'Skill practice', set: n, sets: list.length > 1 ? 2 : 3 }), { kind: 'rest', sec: 45 });
+  steps.pop(); S.mode = 'home'; begin({ name: 'Skill practice', short: true, steps }); S.run.name = 'Skill practice'; S.run.extra = true; save();
+}
 function enter(i) {
   const r = S.run; r.i = i; const s = r.steps[i];
   if (!s) return finish();
@@ -469,11 +485,11 @@ function finish() {
     S.body = P.growMuscles(S.profile, S.body, S.body.start, levels, r.log, MUSCLES);
     S.history.push({ date: P.today(), name: r.name, seconds: Math.round(r.elapsed), feel, log: r.log });
     for (const c of changes) { const l = r.log.findLast(x => x.chain === c.chain), n = levels[c.chain]; if (l?.from && n.id === l.from) { const a = P.matchTarget(l.from, l.planned, l.id), b = P.matchTarget(l.from, n.target, l.id), u = EX[l.id].type === 'hold' ? 'sec' : 'reps'; c.text = a === b ? `${EX[l.id].name}: stay at ${a} ${u}` : `${EX[l.id].name}: ${a} → ${b} ${u}`; } }
-    S.levels = levels; if (r.won) { const w = P.winGoal(S.profile, S.levels, r.won); S.profile = w.profile; S.levels = w.levels; const c = changes.find(x => x.chain === GOALS[r.won].chain), l = S.levels[GOALS[r.won].chain]; if (c) { c.dir = 1; c.text = `${EX[l.id].name}: ${amount(EX[l.id], l.target)}`; } } S.done++; S.short = ''; S.once = null; redate(); S.nextDue = P.nextTraining(S.profile.days, P.addDays(P.today(), 1)); S.run = null; save();
+    S.levels = levels; if (r.won) { const w = P.winGoal(S.profile, S.levels, r.won); S.profile = w.profile; S.levels = w.levels; const c = changes.find(x => x.chain === GOALS[r.won].chain), l = S.levels[GOALS[r.won].chain]; if (c) { c.dir = 1; c.text = `${EX[l.id].name}: ${amount(EX[l.id], l.target)}`; } } if (r.extra) S.mode = 'gym'; else { S.done++; S.short = ''; S.once = null; S.nextDue = P.nextTraining(S.profile.days, P.addDays(P.today(), 1)); } redate(); S.run = null; save();
     const moved = movedDates(dates);
     const grew = topGains(Object.fromEntries(Object.entries(S.body.gain).map(([k, v]) => [k, v - (before[k] || 0)])));
     const reps = r.log.reduce((t, x) => t + (EX[x.id].type === 'hold' ? 0 : x.done), 0);
-    show(`<div class="stack"><h1>${r.won ? `You did it: ${GOALS[r.won].name.toLowerCase()}` : 'Workout saved'}</h1><p class="mute">Next one: ${fmt(S.nextDue)}</p></div><dl class="stats"><div><dt>Time</dt><dd>${clock(r.elapsed)}</dd></div><div><dt>Sets</dt><dd>${r.log.length}</dd></div><div><dt>Reps</dt><dd>${reps}</dd></div></dl>
+    show(`<div class="stack"><h1>${r.won ? `You did it: ${GOALS[r.won].name.toLowerCase()}` : 'Workout saved'}</h1><p class="mute">${r.extra ? 'Skill practice done' : `Next one: ${fmt(S.nextDue)}`}</p></div><dl class="stats"><div><dt>Time</dt><dd>${clock(r.elapsed)}</dd></div><div><dt>Sets</dt><dd>${r.log.length}</dd></div><div><dt>Reps</dt><dd>${reps}</dd></div></dl>
       ${body.ok() && r.log.length ? `<div class="stage tall"></div><p>${grew.length ? `<b class="hot">You got stronger.</b> ${grew.slice(0, 4).map(([k, v]) => `${P.MUSCLE_NAMES[k]} +${Math.max(1, Math.round(v * 100))}%`).join(', ')} toward your goal.` : '<span class="mute">No growth this time. That’s normal: your muscles grow when you reach more reps or a harder exercise.</span>'}</p>` : ''}
       ${moved}${changes.length ? `<section class="stack"><h2>Next time</h2><ul class="list">${changes.map(c => `<li style="padding:14px 0" class="${c.dir > 0 ? '' : 'mute'}">${c.text}</li>`).join('')}</ul></section>` : ''}
       <p class="mute small">If anything caused sharp pain, add it under Profile and the plan leaves it out.</p><button class="btn end" id="home">Done</button>`, { full: true });
@@ -488,6 +504,15 @@ function finish() {
   const n = v => r.log.filter(x => x.feel === v).length, all = r.log.length;
   done(n('hard') > all / 2 ? 'hard' : all && n('easy') > all / 2 ? 'easy' : 'ok');
 }
+
+// ---------- Gym mode ----------
+const gym = gymScreens({
+  get S() { return S; }, show, on, modal, notice, ask, save, thumb, thumbs, fmt, clock, icon, body, fig, STAND, P, FEELS, me, dlg, week, growth, fuel, audio, beep, say, hush, wake, release, practice, Today, redate,
+  every: (fn, ms) => { clearInterval(timer); timer = setInterval(fn, ms); }, revive: fn => { revive = fn; },
+  /** A gym workout takes the place of a home workout that was due. The home plan keeps its place. */
+  replaceHome: () => { const due = S.nextDue <= P.today(); if (due) S.nextDue = P.nextTraining(S.profile.days, P.addDays(P.today(), 1)); redate(); return due; },
+  skills: () => { if (S.run) return ''; const l = skillPicks().map(x => GROUPS[x.chain].toLowerCase().replace('l-sit', 'L-sit')); return l.join(' and '); },
+});
 
 function welcome() {
   D = blank();
@@ -504,7 +529,7 @@ if (S.profile && S.levels && S.rules !== 3 && !S.run) {
 app.innerHTML = '<p class="mute" style="margin:auto">Getting ready…</p>';
 await body.load().catch(e => console.warn('3D is not available, using simple drawings', e));
 if (S.profile && !(S.profile.body && S.body)) { D = { ...blank(), ...S.profile }; S.run = null; setup(1); }
-else if (S.profile) { if (S.run) { if (S.run.i >= S.run.steps.length) finish(); else { S.run.paused = true; Today(); } } else Today(); } else welcome();
+else if (S.profile) { if (S.run) { S.mode = 'home'; if (S.run.i >= S.run.steps.length) finish(); else { S.run.paused = true; Today(); } } else Today(); } else welcome();
 let shown = P.today();
 document.addEventListener('visibilitychange', () => { if (!document.hidden && P.today() !== shown) { shown = P.today(); if ($('[data-tab=Today][aria-current]') && !tabs.hidden) Today(); } });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

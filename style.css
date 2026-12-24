@@ -100,3 +100,19 @@ nav button{max-width:104px}.seg.wide button{flex:1;padding:0 10px}.seg.wide{back
 
 /* Rating a set */
 .three{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.btn.feel{padding:0 6px}.note{margin:0}
+
+
+/* Gym mode */
+.gtile{display:flex;flex-direction:column;gap:10px}.gtile .tile{flex:1}
+.add{border:1.5px solid #ffffff2e;background:none;border-radius:99px;min-height:44px;font-weight:600;font-size:16px;color:var(--text)}.add[aria-pressed=true]{background:var(--text);border-color:var(--text);color:var(--ink)}
+.stick{position:sticky;bottom:calc(env(safe-area-inset-bottom) + 80px);box-shadow:0 0 0 8px var(--bg)}
+.picks{display:flex;flex-wrap:wrap;gap:8px}.picks button{border:0;border-radius:99px;min-height:46px;padding:0 18px;background:var(--card2);color:var(--text);font-weight:580}.picks [aria-pressed=true]{background:var(--text);color:var(--ink)}
+.chips.in-dlg button{background:var(--card2)}.chips.in-dlg [aria-pressed=true]{background:var(--text)}
+.load{background:var(--card);border-radius:18px;padding:9px 6px 7px;text-align:center}.load>div{display:grid;grid-template-columns:44px 1fr 44px;align-items:center}.load button{height:48px;border:0;background:none;font-size:28px}
+.load input{width:100%;min-width:0;border:0;background:none;text-align:center;font-size:30px;font-weight:600;letter-spacing:-.03em;padding:0;outline:0;-moz-appearance:textfield;appearance:textfield}.load input::-webkit-inner-spin-button{appearance:none;margin:0}.load:focus-within{box-shadow:inset 0 0 0 1.5px var(--text)}
+.chart{width:100%;display:block;touch-action:pan-y;cursor:crosshair}.chart text{fill:var(--mute);font-size:12px;font-variant-numeric:tabular-nums}.chart .grid{stroke:#ffffff14}.chart .cross{stroke:#ffffff55}.chart polyline{fill:none;stroke:var(--hot);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}.chart circle{fill:var(--hot);stroke:#18181a;stroke-width:2}
+
+/* Logging by hand, REST */
+.lrow{display:flex;align-items:center;gap:10px}.pill{flex:none;min-width:64px;min-height:44px;border:1.5px solid #ffffff2e;background:none;border-radius:99px;font-weight:600;font-size:16px;padding:0 14px}
+.sets li{padding:10px 0;gap:16px}.in input[type=date]{background:none;text-align:left;-webkit-appearance:none;appearance:none}dialog .load,dialog .in{background:var(--card2)}
+#restpill{position:fixed;right:max(var(--pad),calc(50vw - 218px));bottom:calc(env(safe-area-inset-bottom) + 80px);min-height:50px;padding:0 20px;border:0;border-radius:99px;background:var(--text);color:var(--ink);font-weight:650;box-shadow:0 6px 24px #000a;z-index:2}#restpill.up{bottom:calc(env(safe-area-inset-bottom) + 152px)}

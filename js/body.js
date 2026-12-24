@@ -180,7 +180,7 @@ function apply(q) {
   data.bones.forEach((n, i) => {
     const b = bones[i], h = J[n]; b.quaternion.copy(B[n]); b.position.copy(P[n]).sub(h.clone().applyQuaternion(B[n])); b.updateMatrixWorld(true);
   });
-  for (const m of props.children) if (m.band) { const h = P['wrist' + m.band.s].clone().add(V(0, 0, .07)), g = m.band.a.clone().sub(h); m.position.copy(h).addScaledVector(g, .5); m.scale.y = g.length(); m.quaternion.setFromUnitVectors(V(0, 1, 0), g.normalize()); }
+  for (const m of props.children) if (m.fit) m.fit(P, B); else if (m.band) { const h = P['wrist' + m.band.s].clone().add(V(0, 0, .07)), g = m.band.a.clone().sub(h); m.position.copy(h).addScaledVector(g, .5); m.scale.y = g.length(); m.quaternion.setFromUnitVectors(V(0, 1, 0), g.normalize()); }
   return P;
 }
 const mix = (a, b, t) => typeof a === 'number' ? lerp(a, b ?? a, t) : Array.isArray(a) ? a.map((x, i) => lerp(x, b[i], t)) : a && typeof a === 'object' ? Object.fromEntries(Object.keys(a).map(k => [k, b && k in b ? mix(a[k], b[k], t) : a[k]])) : a;
@@ -190,10 +190,41 @@ const M = (c, r = .8) => new T.MeshStandardMaterial({ color: c, roughness: r });
 function slab(w, h, d, x, y, z, m) { const b = new T.Mesh(new T.BoxGeometry(w, h, d), m); b.position.set(x, y, z); b.castShadow = b.receiveShadow = true; props.add(b); return b; }
 function rod(a, b, r, m) { const g = V(...b).sub(V(...a)), c = new T.Mesh(new T.CylinderGeometry(r, r, g.length(), 18), m); c.position.set(...a).addScaledVector(g, .5); c.quaternion.setFromUnitVectors(V(0, 1, 0), g.normalize()); c.castShadow = true; props.add(c); return c; }
 let cur = null;
+const STEEL = () => M(0xa2a2ab, .35), IRON = () => M(0x5c5c66, .6), PAD = () => M(0x33333a, .9), FRAME = () => M(0x4b4b52), tone = t => ({ steel: STEEL, iron: IRON, pad: PAD })[t]?.() || FRAME();
+const UP = V(0, 1, 0);
+/** Middle of a closed fist, and the direction a handle runs through it. */
+const fist = (P, B, s) => { const q = B['wrist' + s], fd = F[s].fd.clone().applyQuaternion(q), pm = F[s].palm.clone().applyQuaternion(q); return { c: P['wrist' + s].clone().addScaledVector(fd, .075).addScaledVector(pm, .03), ax: V().crossVectors(fd, pm).normalize(), fd }; };
+const cyl = (r, h, mat, g, x = 0, y = 0, z = 0) => { const c = new T.Mesh(new T.CylinderGeometry(r, r, h, 24), mat); c.position.set(x, y, z); c.castShadow = true; g.add(c); return c; };
+const group = fit => { const g = new T.Group(); g.fit = (P, B) => fit(g, P, B); props.add(g); return g; };
+/** A thin line or rod that always joins two moving points. */
+const link = (r, mat, ends) => { const g = group((g, P, B) => { const [a, b] = ends(P, B), d = b.clone().sub(a); g.position.copy(a).addScaledVector(d, .5); g.scale.y = Math.max(.001, d.length()); g.quaternion.setFromUnitVectors(UP, d.normalize()); }); cyl(r, 1, mat, g); return g; };
+const both = (P, B) => { const l = fist(P, B, '.L').c, r = fist(P, B, '.R').c; return { l, r, c: l.clone().add(r).multiplyScalar(.5) }; }, midOf = (P, n) => P[n + '.L'].clone().add(P[n + '.R']).multiplyScalar(.5);
+const CABLE = () => M(0xb9b9c2, .5), SIDES = [['.L', 1], ['.R', -1]];
+/** Gym equipment. Pieces that are held follow the hands or feet on every frame. */
+const GEAR = {
+  slab: (w, h, d, at, pitch = 0, t = 'pad') => { slab(w, h, d, ...at, tone(t)).rotation.x = pitch * rad; },
+  rod: (a, b, r = .02, t) => rod(a, b, r, tone(t)),
+  barbell: ({ half = .72, r = .2, at, off = [0, 0, 0] }) => { const g = group((g, P, B) => { if (at) { g.position.copy(P[at] || midOf(P, at)).add(V(...off)); g.quaternion.setFromUnitVectors(UP, V(1)); } else { const h = both(P, B); g.position.copy(h.c); g.quaternion.setFromUnitVectors(UP, h.l.sub(h.r).normalize()); } }); cyl(.014, half * 2, STEEL(), g); for (const k of [1, -1]) { cyl(r, .035, IRON(), g, 0, k * (half - .1)); cyl(r * .72, .03, PAD(), g, 0, k * (half - .06)); cyl(.025, .03, STEEL(), g, 0, k * (half - .13)); } },
+  dumbbells: ({ only = '' } = {}) => { for (const [s] of SIDES) if (!only || only === s) { const g = group((g, P, B) => { const f = fist(P, B, s); g.position.copy(f.c); g.quaternion.setFromUnitVectors(UP, f.ax); }); cyl(.014, .2, STEEL(), g); for (const k of [1, -1]) cyl(.052, .062, IRON(), g, 0, k * .092); } },
+  dumbbell: ({ along = 'y', off = 0 } = {}) => { const g = group((g, P, B) => { const h = both(P, B), f = fist(P, B, '.L').fd.add(fist(P, B, '.R').fd).normalize(), ax = along === 'hand' ? f : V(0, 1, 0); g.position.copy(h.c).addScaledVector(ax, off); g.quaternion.setFromUnitVectors(UP, ax); }); cyl(.016, .2, STEEL(), g); for (const k of [1, -1]) cyl(.062, .075, IRON(), g, 0, k * .1); },
+  handle: ({ half = .2, to }) => { const g = group((g, P, B) => { const h = both(P, B); g.position.copy(h.c); g.quaternion.setFromUnitVectors(UP, h.l.sub(h.r).normalize()); }); cyl(.014, half * 2, STEEL(), g); link(.005, CABLE(), (P, B) => [both(P, B).c, V(...to)]); },
+  grips: ({ to, only = '' }) => { for (const [s, k] of SIDES) { if (only && only !== s) continue; const g = group((g, P, B) => { const f = fist(P, B, s); g.position.copy(f.c); g.quaternion.setFromUnitVectors(UP, f.ax); }); cyl(.014, .12, STEEL(), g); if (to) link(.005, CABLE(), (P, B) => [fist(P, B, s).c, V(k * to[0], to[1], to[2])]); } },
+  rope: ({ to, gap = .14 }) => { const knot = (P, B) => { const c = both(P, B).c, t = V(...to); return c.addScaledVector(t.sub(c).normalize(), gap); }; for (const [s] of SIDES) link(.013, M(0xc9c4b8, .9), (P, B) => [fist(P, B, s).c, knot(P, B)]); link(.005, CABLE(), (P, B) => [knot(P, B), V(...to)]); },
+  lever: ({ from, r = .02 }) => { GEAR.grips({}); for (const [s, k] of SIDES) link(r, FRAME(), (P, B) => [fist(P, B, s).c, V(k * from[0], from[1], from[2])]); },
+  roller: ({ at = 'foot', off, pivot, half = .2, r = .055 }) => { const mid = P => midOf(P, at).add(V(...(typeof off === 'function' ? off(P) : off))), g = group((g, P) => { g.position.copy(mid(P)); g.quaternion.setFromUnitVectors(UP, V(1)); }); cyl(r, half * 2, PAD(), g); if (pivot) link(.018, FRAME(), P => [mid(P).add(V(-half - .02)), V(-half - .02, ...pivot)]); },
+  sled: ({ d, off = .09, w = .5, h = .34, rail }) => { const g = group((g, P) => { g.position.copy(midOf(P, 'foot')).addScaledVector(V(...d), off).add(V(0, d[2] * .06, -d[1] * .06)); g.quaternion.setFromUnitVectors(V(0, 0, 1), V(...d)); }); const m = new T.Mesh(new T.BoxGeometry(w, h, .03), FRAME()); m.castShadow = m.receiveShadow = true; g.add(m); for (const k of [1, -1]) { const p = cyl(.14, .05, IRON(), g, k * (w / 2 + .05), 0, .1); p.rotation.z = Math.PI / 2; } if (rail) for (const k of [1, -1]) rod([k * .2, ...rail[0]], [k * .2, ...rail[1]], .018, FRAME()); },
+  yoke: ({ y = .07 }) => { for (const [s, k] of SIDES) { const g = group((g, P) => { g.position.copy(P['upperarm01' + s]).add(V(-k * .05, y, 0)); }); const m = new T.Mesh(new T.BoxGeometry(.1, .05, .2), PAD()); m.castShadow = true; g.add(m); link(.02, FRAME(), P => [P['upperarm01' + s].clone().add(V(-k * .05, y, -.05)), P['upperarm01' + s].clone().add(V(-k * .05, y + .02, -.42))]); } },
+  kneepads: ({ x = .08 }) => { for (const [s, k] of SIDES) { const g = group((g, P) => { const a = P['upperleg01' + s], n = P['lowerleg01' + s], d = n.clone().sub(a).normalize(); g.position.copy(a).lerp(n, .82).add(V(k * x, 0, 0).applyQuaternion(Q().setFromUnitVectors(V(0, 0, 1), V(d.x, 0, d.z).normalize()))); g.quaternion.setFromUnitVectors(V(0, 0, 1), d); }); const m = new T.Mesh(new T.BoxGeometry(.05, .15, .2), PAD()); m.castShadow = true; g.add(m); } },
+  /** A bar fixed to the floor at one end, with the plates at the other. */
+  landmine: ({ from, r = .17 }) => { link(.016, STEEL(), (P, B) => { const c = both(P, B).c, a = V(...from); return [a, c.add(c.clone().sub(a).normalize().multiplyScalar(.34))]; }); const g = group((g, P, B) => { const c = both(P, B).c, d = c.clone().sub(V(...from)).normalize(); g.position.copy(c).addScaledVector(d, .27); g.quaternion.setFromUnitVectors(UP, d); }); cyl(r, .05, IRON(), g); cyl(r * .7, .06, PAD(), g); const h = group((g, P, B) => { const q = both(P, B); g.position.copy(q.c); g.quaternion.setFromUnitVectors(UP, q.l.sub(q.r).normalize()); }); cyl(.014, .3, STEEL(), h); },
+  backpad: ({ off = .15, len = .62 }) => { const g = group((g, P) => { const a = P.root, d = P.spine01.clone().sub(a).normalize(), n = V(0, d.z, -d.y); if (n.z > 0) n.negate(); g.position.copy(a).addScaledVector(d, .26).addScaledVector(n, off); g.quaternion.setFromUnitVectors(UP, d); }); const m = new T.Mesh(new T.BoxGeometry(.36, len, .07), PAD()); m.castShadow = true; g.add(m); },
+  cuff: ({ s = '.R', to }) => { link(.005, CABLE(), P => [P['foot' + s].clone().add(V(0, .05, 0)), V(...to)]); },
+};
 function stage(id) {
-  const mv = MOVES[id](D), list = mv.k.map(q => q); props.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); props.clear();
+  const mv = MOVES[id](D); if (mv.f) mv.k = [mv.f(0), mv.f(.5), mv.f(1)]; const list = mv.k.map(q => q); props.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); props.clear();
   const grey = M(0x4b4b52), dark = M(0x24242a, .95);
   for (const [t, ...a] of mv.props || []) {
+    if (GEAR[t]) { GEAR[t](...a); continue; }
     if (t === 'mat') slab(a[2] || .75, .012, a[1] - a[0], 0, -.007, (a[0] + a[1]) / 2, dark);
     if (t === 'box') slab(a[3] || .5, a[2], a[1] - a[0], 0, a[2] / 2, (a[0] + a[1]) / 2, grey);
     if (t === 'chair') { const [z0, z1, h, back] = a; slab(.46, .04, z1 - z0, 0, h - .02, (z0 + z1) / 2, grey); for (const x of [-.2, .2]) for (const z of [z0 + .03, z1 - .03]) rod([x, 0, z], [x, h - .03, z], .014, grey); if (back) slab(.46, .36, .025, 0, h + .24, back < 0 ? z0 : z1, grey); }
@@ -207,7 +238,8 @@ function stage(id) {
   }
   const pts = [], hd = V(); let low = 9;
   list.forEach(q => { const P = apply(q); for (const n in P) if (!/^neck|spine0/.test(n)) { pts.push(P[n].clone()); low = Math.min(low, P[n].y); } hd.copy(J.head.tail).sub(J.head).multiplyScalar(1.45); pts.push(hd.applyQuaternion(bones[bi.head].quaternion).add(P.head).clone()); });
-  const air = low > .25; ground.visible = !air; if (mv.props?.some(p => p[0] === 'bar')) pts.push(V(.4, 2.17, 0), V(-.4, 2.17, 0));
+  for (const p of mv.pts || []) pts.push(V(...p));
+  const air = mv.air ?? (!mv.f && low > .25); ground.visible = !air; if (mv.props?.some(p => p[0] === 'bar')) pts.push(V(.4, 2.17, 0), V(-.4, 2.17, 0));
   cur = { id, mv, list, pts, air }; return cur;
 }
 function camera(az, aspect, pad = 1.04, crop) {
@@ -233,6 +265,7 @@ const seqOf = (ex, n) => { const a = [...Array(n).keys()]; return n < 2 ? [0, 0]
 let raf = 0, live = null, quality = 2; // quality drops on slower phones to keep movement smooth
 export function stop() { cancelAnimationFrame(raf); live = null; }
 function at(ex, ms) {
+  if (cur.mv.f) { const go = cur.mv.ms || 1500, x = Math.max(0, ms) / (go + 280), u = Math.min(1, (x % 1) * (go + 280) / go), e = u * u * (3 - 2 * u); return cur.mv.f(Math.floor(x) % 2 ? 1 - e : e); }
   const L = cur.list, s = seqOf(ex, L.length); if (L.length < 2) { const q = structuredClone(L[0]); if (cur.mv.still) return q; const b = Math.sin(ms / 900) * .5 + .5; q.bend = (q.bend || 0) - b * .8; return q; }
   const go = cur.mv.ms || (ex.slow ? 2600 : ex.mob ? 1100 : 1250), hold = ex.loop ? 0 : 320, x = Math.max(0, ms) / (go + hold), i = Math.floor(x) % (s.length - 1), u = Math.min(1, (x % 1) * (go + hold) / go);
   return mix(L[s[i]], L[s[i + 1]], ex.loop ? u : u * u * (3 - 2 * u));

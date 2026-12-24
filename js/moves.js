@@ -1,12 +1,13 @@
 // How the 3D person moves for each exercise. D holds the body's own measurements (metres), so hands and feet meet the floor on any body.
 // Axes: x = the person's left, y = up, z = forward. Pitch 0 = upright, 90 = face down, -90 = on the back, 180 = upside down.
 const c = d => Math.cos(d * Math.PI / 180), s = d => Math.sin(d * Math.PI / 180), acos = x => Math.acos(Math.max(-1, Math.min(1, x))) * 180 / Math.PI;
-const arms = f => ({ aL: f(1), aR: f(-1) }), legs = f => ({ lL: f(1), lR: f(-1) });
+export const arms = f => ({ aL: f(1), aR: f(-1) });
+export const legs = f => ({ lL: f(1), lR: f(-1) });
 const WR = .04; // wrist height above a surface when the palm is flat
 // Ankle position when the ball of the foot stays at (y, z) and the heel is lifted by pitch.
-const heel = (D, z, p, y = 0) => [y + D.toe + D.ballY * c(p) + D.ballZ * s(p), z + D.ballY * s(p) - D.ballZ * c(p)];
-const tip = (D, p, a, b = 0) => [p[1] + D.sh * c(a + b * .45), p[2] + D.sh * s(a + b * .45)]; // shoulder height and depth
-const flat = (D, o = {}) => k => ({ at: [k * (D.hipX + (o.w ?? .02)), D.ank, o.z || 0], kn: [k * (o.k ?? .2), 0, 1], fp: 0, fy: k * (o.fy ?? 8) });
+export const heel = (D, z, p, y = 0) => [y + D.toe + D.ballY * c(p) + D.ballZ * s(p), z + D.ballY * s(p) - D.ballZ * c(p)];
+export const tip = (D, p, a, b = 0) => [p[1] + D.sh * c(a + b * .45), p[2] + D.sh * s(a + b * .45)]; // shoulder height and depth
+export const flat = (D, o = {}) => k => ({ at: [k * (D.hipX + (o.w ?? .02)), D.ank, o.z || 0], kn: [k * (o.k ?? .2), 0, 1], fp: 0, fy: k * (o.fy ?? 8) });
 
 export function stand(D, o = {}) {
   return { p: [0, D.hip, 0], pitch: 0, bend: 0, head: 0, ...arms(k => ({ at: [k * (D.shX + .085), D.hip + D.sh - D.arm * .955, .055], el: [k * .45, 0, -1], hand: 'rest', fd: [-k * .05, -1, .12], pn: [-k, 0, -.25] })), ...legs(flat(D)), ...o };
@@ -36,7 +37,7 @@ function forearm(D, knees) {
 // ---- Squats and lunges ----
 const squatPose = (D, y, z, a, o = {}) => ({ p: [0, y, z], pitch: a, bend: o.b ?? -6, head: -a * .6, ...reach(D, [0, y, z], a, o.b ?? -6, o.r || 0), ...legs(flat(D, { w: .05, k: .3, fy: 14 })) });
 const hips = (D, p, a, b = 0) => { const [sy, sz] = tip(D, p, a, b); return arms(k => ({ at: [k * (D.hipX + .1), p[1] + .1, p[2] + .06], el: [k, 0, -.5] })); };
-const lunge = (D, y, z, front, back, o = {}) => { const p = [0, y, z], a = o.a ?? 4, [by, bz] = back.at ? back.at : heel(D, back.z, back.fp); return { p, pitch: a, bend: 0, head: 0, ...hips(D, p, a), lL: { at: [D.hipX, D.ank, front], kn: [.05, 0, 1], fp: 0, fy: 2 }, lR: { at: [-D.hipX, by, bz], kn: [-.05, -.3, 1], ...(back.at ? { fp: back.fp } : { fp: back.fp, tp: 0 }), fy: -2 } }; };
+export const lunge = (D, y, z, front, back, o = {}) => { const p = [0, y, z], a = o.a ?? 4, [by, bz] = back.at ? back.at : heel(D, back.z, back.fp); return { p, pitch: a, bend: 0, head: 0, ...hips(D, p, a), lL: { at: [D.hipX, D.ank, front], kn: [.05, 0, 1], fp: 0, fy: 2 }, lR: { at: [-D.hipX, by, bz], kn: [-.05, -.3, 1], ...(back.at ? { fp: back.fp } : { fp: back.fp, tp: 0 }), fy: -2 } }; };
 const oneLeg = (D, y, z, a, free) => { const p = [0, y, z]; return { p, pitch: a, bend: -4, head: -a * .5, ...reach(D, p, a), lL: { at: [D.hipX * .6, D.ank, 0], kn: [.12, 0, 1], fp: 0, fy: 5 }, lR: { at: [-D.hipX, ...free], kn: [0, 1, .4], fr: 0 } }; };
 
 // ---- On the back ----

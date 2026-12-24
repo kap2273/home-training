@@ -63,7 +63,7 @@ const TYPES = {
 };
 const WEEK = { 1: 'AB', 2: 'AB', 3: 'AB', 4: 'ULUL', 5: 'ULULF', 6: 'ULULUL', 7: 'ULULULM' };
 export const KIND = { push: 'push', dip: 'push', hspu: 'push', handstand: 'push', planche: 'push', back: 'pull', bar: 'pull', lever: 'pull', legs: 'legs', hinge: 'legs', core: 'core', side: 'core', lsit: 'core' };
-const SKILLS = ['handstand', 'planche', 'lever', 'lsit'];
+export const SKILLS = ['handstand', 'planche', 'lever', 'lsit'];
 // ---- Order of skills: some need a base first, so the plan builds that base before it. ----
 const GATE = { hspu: ['push', 'pushup'], planche: ['push', 'pushup'], dip: ['push', 'pushup'], lever: ['bar', 'chinup'] };
 const rank = (levels, c) => CHAINS[c].indexOf(levels[c]?.id);
@@ -143,7 +143,7 @@ export function swapOptions(p, levels, chain, id, muscles, skip = []) {
   });
   return out.sort((x, y) => y.like - x.like).slice(0, 5);
 }
-const setSteps = b => EX[b.id].type === 'hold' && EX[b.id].side ? [{ ...b, side: 'Left side' }, { ...b, side: 'Right side' }] : [b];
+export const setSteps = b => EX[b.id].type === 'hold' && EX[b.id].side ? [{ ...b, side: 'Left side' }, { ...b, side: 'Right side' }] : [b];
 /** Swaps an exercise in the middle of a workout, from step i on. */
 export function swapSteps(steps, i, chain, to) {
   const out = steps.slice(0, i); let last = 0;
