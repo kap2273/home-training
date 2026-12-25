@@ -37,13 +37,13 @@ export default function gym(app) {
       ${run ? `<div class="card stack gap"><div><h2>Workout in progress</h2><p class="mute">${run.name}, ${run.items.reduce((t, i) => t + i.sets.length, 0)} sets so far</p></div><button class="btn" id="resume">Continue workout</button><button class="link" id="drop">Discard it</button></div>`
         : `<div class="stack">${items.length ? `<button class="btn ${done ? 'alt' : ''}" id="start">${done ? 'Do the next one now' : left.length && left.length < items.length ? 'Start the rest as a workout' : 'Start workout'}</button>` : `<button class="btn" id="pick">Choose your exercises</button>`}<div class="two"><button class="btn alt" id="log">Log sets</button><button class="btn alt num" id="rest" data-rest>REST</button></div><button class="link" id="other">Train something else today</button></div>`}
       ${extra.length ? `<section class="stack"><h2>${done ? 'Done today' : 'Also logged today'}</h2><ul class="list">${extra.map(x => line(x.id, did(x.id), 1)).join('')}</ul></section>` : ''}
-      ${groups.map(k => { const l = items.filter(i => GX[i.id].group === k); return `<section class="stack"><div class="row"><h2>${GROUPS[k]}</h2>${l.length ? `<button class="link" data-choose="${k}" style="padding:0">Change</button>` : ''}</div>${l.length ? `<ul class="list">${l.map(row).join('')}</ul>` : `<p class="mute">Nothing chosen yet.</p><button class="btn alt" data-choose="${k}">Choose ${G.ONE[k]} exercises</button>`}</section>`; }).join('')}
+      ${G.groupsOf(g, groups).map(k => { const l = items.filter(i => GX[i.id].group === k); return `<section class="stack"><div class="row"><h2>${GROUPS[k]}</h2>${l.length ? `<button class="link" data-choose="${k}" style="padding:0">Change</button>` : ''}</div>${l.length ? `<ul class="list">${l.map(row).join('')}</ul>${tip(k) ? `<button class="link hot" data-review="${k}" style="text-align:left">Suggested: ${tip(k)}</button>` : ''}` : `<p class="mute">Nothing chosen yet.</p><button class="btn alt" data-choose="${k}">Choose ${G.ONE[k]} exercises</button>`}</section>`; }).join('')}
       <section class="card stack gap" id="fuel"></section>
       ${body.ok() ? `<section class="card stack gap"><h2>Muscle growth</h2>${app.growth()}</section>` : ''}`, { tab: 'Today' });
     if (body.ok()) { const draw = () => fig.play($('.stage'), STAND, app.me(), glow, { spin: true }); app.revive(draw); draw(); }
     app.fuel();
     on('[data-gx]', b => details(b.dataset.gx, Today)); on('[data-choose]', b => choose(b.dataset.choose)); on('#pick', () => choose(missing[0]));
-    on('#start', () => begin(day, todo)); on('#other', others);
+    on('[data-review]', b => compare(b.dataset.review, Today)); on('#start', () => begin(day, todo)); on('#other', others);
     on('[data-log]', b => sheet(b.dataset.log, Today)); on('#log', () => pick(Today, today(), null, groups[0])); on('#rest', () => { if (!g.rest) startRest(); restBox(); }); paintRest();
     on('#resume', () => { app.audio(); app.wake(); last = Date.now(); if (run.rest) run.rest.end = Date.now() + run.rest.left * 1000; player(); });
     on('#drop', () => ask('Discard this workout?', 'The sets you did in it won’t be saved.', 'Discard', () => { data().run = null; save(); Today(); }, 'Keep it'));
@@ -57,23 +57,53 @@ export default function gym(app) {
   let group = 'chest', from = false;
   function choose(k) { group = k; from = true; Exercises(); }
   function Exercises(keep = false) {
-    const g = data(), list = Object.values(GX).filter(e => e.group === group), mine = new Set(G.picked(g, group)), y = scrollY, days = g.days.find(d => d.includes(group)) || [], rest = days.filter(k => k !== group && !G.picked(g, k).length)[0];
+    const g = data(), list = Object.values(GX).filter(e => e.group === group), mine = new Set(G.picked(g, group)), spare = new Set(G.backups(g, group)), y = scrollY, days = g.days.find(d => d.includes(group)) || [], rest = days.filter(k => k !== group && !G.picked(g, k).length)[0];
     const at = keep ? $('.chips')?.scrollLeft : null;
     show(`<div class="stack"><h1>Exercises</h1><p class="mute">Add the ones you do. They show up on ${G.ONE[group]} day.</p></div>
       <div class="chips" role="group" aria-label="Muscle">${Object.entries(GROUPS).map(([c, n]) => { const q = G.picked(g, c).length; return `<button data-group="${c}" aria-pressed="${c === group}">${n}${q ? ` ${q}` : ''}</button>`; }).join('')}</div>
-      ${mine.size ? '' : '<button class="btn alt" id="easy">Add the beginner picks for me</button>'}
-      <div class="tiles">${list.map(e => `<div class="gtile"><button class="tile" data-ex="${e.id}">${thumb(e.id, 1)}<span><b>${e.name}</b>${e.free || e.pick ? `<span class="mute small">${[e.free ? 'No equipment' : '', e.pick ? 'good for beginners' : ''].filter(Boolean).join(', ').replace(/^g/, 'G')}</span>` : ''}</span></button><button class="add" data-add="${e.id}" aria-pressed="${mine.has(e.id)}" aria-label="${mine.has(e.id) ? 'Remove' : 'Add'} ${low(e.id)}">${mine.has(e.id) ? 'Added' : 'Add'}</button></div>`).join('')}</div>
+      ${mine.size ? plan(group) : '<button class="btn alt" id="easy">Add the beginner picks for me</button>'}
+      ${mine.size ? `<h2>All ${G.ONE[group]} exercises</h2>` : ''}
+      <div class="tiles">${list.map(e => `<div class="gtile"><button class="tile" data-ex="${e.id}">${thumb(e.id, 1)}<span><b>${e.name}</b>${e.free || e.pick ? `<span class="mute small">${[e.free ? 'No equipment' : '', e.pick ? 'good for beginners' : ''].filter(Boolean).join(', ').replace(/^g/, 'G')}</span>` : ''}</span></button><button class="add" data-add="${e.id}" aria-pressed="${mine.has(e.id)}" aria-label="${mine.has(e.id) ? 'Remove' : 'Add'} ${low(e.id)}">${mine.has(e.id) ? 'Added' : spare.has(e.id) ? 'Backup' : 'Add'}</button></div>`).join('')}</div>
       ${from ? `<button class="btn stick" id="back">${rest && mine.size ? `Next: ${GROUPS[rest].toLowerCase()}` : 'Done'}</button>` : ''}`, { tab: 'Exercises' });
     const sel = $('.chips [aria-pressed=true]'); $('.chips').scrollLeft = at ?? Math.max(0, sel.offsetLeft - 60); if (keep) scrollTo(0, y);
     on('[data-group]', b => { group = b.dataset.group; Exercises(true); scrollTo(0, 0); });
     on('[data-add]', b => { toggle(b.dataset.add); Exercises(true); $(`[data-add=${b.dataset.add}]`)?.focus({ preventScroll: true }); });
     on('[data-ex]', b => details(b.dataset.ex, () => Exercises(true)));
+    on('[data-up]', b => { const l = [...G.picked(g, group)], i = l.indexOf(b.dataset.up); l.splice(i - 1, 0, l.splice(i, 1)[0]); G.setPicks(g, group, l); seen(group); save(); Exercises(true); ($(`[data-up=${b.dataset.up}]`) || $('h1')).focus({ preventScroll: true }); });
+    on('[data-use]', b => { toggle(b.dataset.use, true); Exercises(true); }); on('#compare', () => compare(group, () => Exercises(true)));
     on('#easy', () => { for (const e of list) if (e.pick) toggle(e.id, true); Exercises(true); });
     on('#back', () => { if (rest && mine.size) return choose(rest); from = false; Today(); });
   }
   function toggle(id, want) {
     const g = data(), k = GX[id].group, l = G.picked(g, k), has = l.includes(id); if (want === has) return;
-    g.picks = { ...g.picks, [k]: has ? l.filter(x => x !== id) : [...l, id] }; save();
+    if (has) g.picks = { ...g.picks, [k]: l.filter(x => x !== id) }; else G.addPick(g, id); save();
+  }
+  // ---------- Best order, extras and backups ----------
+  const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  const words = r => cap([r.drop.length ? count(r.drop.length, 'extra') : '', r.moved ? 'better order' : '', r.add.length ? `${r.add.length} to add` : ''].filter(Boolean).join(', '));
+  /** Leaves the current choice alone until it changes again. */
+  const seen = k => { const g = data(); g.fine = { ...g.fine, [k]: G.review(g, k).sig }; };
+  const tip = k => { const g = data(), r = G.review(g, k); return r.changed && g.fine?.[k] !== r.sig ? words(r).toLowerCase() : ''; };
+  function plan(k) {
+    const g = data(), l = G.picked(g, k), r = G.review(g, k), out = new Set(r.drop.map(x => x.id)), spare = G.backups(g, k), fresh = tip(k), item = (id, n, note, end) => `<li class="lrow"><button class="item" data-ex="${id}">${n ? `<b class="num place">${n}</b>` : ''}<span class="grow"><b>${GX[id].name}</b><br><span class="small mute">${note}</span></span></button>${end}</li>`;
+    return `<section class="card stack gap"><div><h2>Your ${G.ONE[k]} order</h2>${g.focus === k ? '<p class="hot small">Your focus muscle, so it goes first</p>' : ''}</div><ol class="list">${l.map((id, i) => item(id, i + 1, `${GX[id].job}${out.has(id) && fresh ? '. <span class="hot">Maybe extra</span>' : ''}`, i ? `<button class="pill" data-up="${id}" aria-label="Move ${low(id)} up">Up</button>` : '')).join('')}</ol>
+      ${r.changed ? `<button class="btn ${fresh ? '' : 'alt'}" id="compare">${fresh ? 'See suggested changes' : 'Compare my exercises'}</button>${fresh ? `<p class="mute small">${words(r)}</p>` : ''}` : '<p class="mute small">This order works well, and no two do the same job more than they need to.</p>'}
+      ${spare.length ? `<div><h2>Backups</h2><p class="mute small">Not in your workout. Offered when a machine is busy.</p></div><ul class="list">${spare.map(id => item(id, 0, GX[id].job, `<button class="pill" data-use="${id}" aria-label="Use ${low(id)}">Use</button>`)).join('')}</ul>` : ''}</section>`;
+  }
+  /** The suggestion for one muscle. Nothing changes until it's accepted. */
+  function compare(k, back, sel) {
+    const g = data(), r = G.review(g, k), now = G.picked(g, k); sel ||= new Set(r.keep);
+    const ids = G.bestOrder(g, [...sel]), note = id => { const d = r.drop.find(x => x.id === id), a = r.add.find(x => x.id === id), t = G.trend(g, id); return d ? 'You chose to keep this one.' : a ? 'New.' : t > 0 ? 'You’re improving on this.' : GX[id].big && ids[0] === id ? 'Do it first, while you’re fresh.' : ''; };
+    const row = (id, text, on, off) => `<li class="lrow"><span class="grow say"><b>${GX[id].name}</b><br><span class="small mute">${text}</span></span><button class="pill" data-t="${id}" aria-label="${sel.has(id) ? on : off} ${low(id)}">${sel.has(id) ? on : off}</button></li>`;
+    modal(`<div><h2>Suggested ${G.ONE[k]} workout</h2><p class="mute small">Biggest lifts first, small ones last.</p></div>
+      <ol class="list">${ids.map((id, i) => `<li class="lrow say"><b class="num place">${i + 1}</b><span class="grow"><b>${GX[id].name}</b><br><span class="small mute">${GX[id].job}. ${note(id)}</span></span></li>`).join('')}</ol>
+      ${r.drop.length ? `<div class="stack"><h2>Extra</h2><ul class="list">${r.drop.map(x => row(x.id, x.why, 'Drop', 'Keep')).join('')}</ul><p class="mute small">Extras become backups. Their history stays.</p></div>` : ''}
+      ${r.add.length ? `<div class="stack"><h2>Worth adding</h2><ul class="list">${r.add.map(x => row(x.id, x.why, 'Remove', 'Add')).join('')}</ul></div>` : ''}
+      <button class="btn" id="use">Use this workout</button><button class="btn alt" id="leave">Leave mine as it is</button><p class="mute small">This is a guide, not a rule. Hard sets, more weight over time, protein and sleep matter most for growth.</p>`, () => {
+      on('[data-t]', b => { const id = b.dataset.t, y = app.dlg.scrollTop; sel.has(id) ? sel.delete(id) : sel.add(id); compare(k, back, sel); app.dlg.scrollTop = y; app.dlg.querySelector(`[data-t=${id}]`)?.focus({ preventScroll: true }); }, app.dlg);
+      const end = () => { save(); app.dlg.close(); const y = scrollY; back(); scrollTo(0, y); };
+      on('#use', () => { G.setPicks(g, k, ids); seen(k); end(); }, app.dlg); on('#leave', () => { seen(k); end(); }, app.dlg);
+    });
   }
   function details(id, back, live = false) {
     const g = data(), e = GX[id], has = G.picked(g, e.group).includes(id), all = G.sessions(g, id), jump = G.stepOf(g, id);
@@ -93,9 +123,10 @@ export default function gym(app) {
     show(`<div class="stack"><h1>Your gym order</h1><p class="mute">Each gym visit does the next day in the list. If you miss a day, it waits for you.</p></div>
       <ol class="list">${g.days.map((d, i) => { const n = G.dayItems(g, d).length; return `<li><button class="item" data-day="${i}"><span class="date"><span>Day</span><b class="num">${i + 1}</b></span><span class="grow"><b>${G.dayName(d)}</b><br><span class="small ${i === g.next ? 'hot' : 'mute'}">${i === g.next ? 'Next, ' : ''}${n ? `${n} exercise${n === 1 ? '' : 's'}` : 'no exercises yet'}</span></span><span class="chev">${icon('go')}</span></button></li>`; }).join('')}</ol>
       <button class="btn alt" id="add" ${g.days.length >= 7 ? 'disabled' : ''}>Add a day</button>
+      <section class="card stack gap"><div><h2>Focus muscle</h2><p class="mute">Pick the one you want to grow most. It goes first on its day and has room for one more exercise.</p></div><div class="picks" role="group" aria-label="Focus muscle">${[['', 'None'], ...Object.entries(GROUPS)].map(([k, n]) => `<button data-focus="${k}" aria-pressed="${(g.focus || '') === k}">${n}</button>`).join('')}</div>${g.focus && !g.days.some(d => d.includes(g.focus)) ? `<p class="hot small">${GROUPS[g.focus]} isn’t on any day yet. Tap a day to add it.</p>` : ''}</section>
       <section class="card stack"><h2>With your home plan</h2><p class="mute">A gym workout replaces that day’s home workout. Your home plan picks up where it was. After each gym workout you can add 5 minutes of skill practice for your handstand and other skills.</p></section>
       <section class="card stack"><h2>How the weight is chosen</h2><p class="mute">Your first big lift of the day is 5 to 8 reps for strength. The rest are 8 to 15 for muscle. Reach the top number on every set and the weight goes up. Miss the bottom number and it goes down about 10%.</p></section>`, { tab: 'Plan' });
-    on('[data-day]', b => edit(+b.dataset.day)); on('#add', () => edit(g.days.length));
+    on('[data-focus]', b => { g.focus = b.dataset.focus; save(); const y = scrollY; Plan(); scrollTo(0, y); $(`[data-focus="${g.focus}"]`).focus({ preventScroll: true }); }); on('[data-day]', b => edit(+b.dataset.day)); on('#add', () => edit(g.days.length));
   }
   function edit(i, draft) {
     const g = data(), isNew = i >= g.days.length, sel = draft || [...(g.days[i] || [])], n = g.days.length;
@@ -262,18 +293,26 @@ export default function gym(app) {
       show(`${top}<div class="stack" style="gap:2px"><p class="mute small">Set ${i.sets.length + 1} of ${Math.max(i.want, i.sets.length + 1)}${e.side ? ', both sides' : ''}</p><h1 style="font-size:29px">${e.name}</h1></div><div class="stage"></div>
         <div class="stack" style="gap:4px"><p><b>${i.sets.length ? `${lb(i.id, i.next.w)}, ${p.lo} to ${p.hi} ${unit(i.id)}` : goalText(i.id, p)}</b></p>${i.sets.length ? `<p class="mute small">Done: ${setText(i.id, i.sets)}</p>` : `<p class="small ${p.how === 'up' ? 'hot' : 'mute'}">${p.why}</p>${p.last ? `<p class="mute small">Last time: ${setText(i.id, p.last.sets)}</p>` : e.free ? '' : `<p class="mute small">${HOWTO[e.kind]}</p>`}`}${warm.length ? `<p class="mute small">Warm up first: ${warm.map(([w, n]) => `${w} ${UNIT} × ${n}`).join(', ')}</p>` : ''}</div>
         ${fields(i.id, v)}${G.isHold(i.id) ? '<button class="btn alt" id="time">Time my hold</button>' : ''}
-        <div class="end stack"><p class="mute small">Set done? Tap how it felt.</p><div class="three" role="group" aria-label="How was that set?">${FEELS.map(([f, n]) => `<button class="btn feel" data-feel="${f}">${n}</button>`).join('')}</div><div class="row"><button class="link" id="how">How to do it</button>${r.items.some((x, q) => q !== r.i && x.sets.length < x.want) ? '<button class="link" id="later">Machine busy? Do later</button>' : ''}</div></div>`, { full: true });
+        <div class="end stack"><p class="mute small">Set done? Tap how it felt.</p><div class="three" role="group" aria-label="How was that set?">${FEELS.map(([f, n]) => `<button class="btn feel" data-feel="${f}">${n}</button>`).join('')}</div><div class="row"><button class="link" id="how">How to do it</button><button class="link" id="later">${e.free ? "Can’t do it now?" : "Machine busy?"}</button></div></div>`, { full: true });
       fig.play($('.stage'), e);
       const grab = () => typing = limit({ w: $('#in-w').value, r: $('#in-r').value }, read(i)); wireFields(document.querySelector('#app'), i.id, grab, c => { typing = c; });
       on('#time', b => { if (holding) { holding = null; b.textContent = 'Time my hold'; grab(); return; } app.audio(); grab(); holding = { from: Date.now(), goal: i.next.r }; b.textContent = 'Stop'; });
       on('[data-feel]', b => { grab(); logSet(b.dataset.feel); }); on('#how', () => details(i.id, null, true));
-      on('#later', () => { typing = null; holding = null; const x = r.items.splice(r.i, 1)[0]; r.items.push(x); if (r.items[r.i].sets.length >= r.items[r.i].want) r.i = open(r); r.note = ''; save(); player(); cue(); });
+      on('#later', () => { grab(); busy(); });
     }
     app.revive(() => { if (data().run === r && $('.stage')) r.end ? fig.play($('.stage'), STAND, app.me(), glowOf(r.items.filter(x => x.sets.length).map(x => x.id)), { spin: true }) : fig.play($('.stage'), GX[cur().id]); });
     on('#finish', finish); on('#undo', undo); on('#more', () => { const x = r.items[r.from ?? r.i]; x.want = x.sets.length + 1; r.i = r.items.indexOf(x); r.end = false; r.rest = null; r.note = ''; save(); player(); });
     on('#skip', () => { r.rest = null; r.note = ''; save(); player(); cue(); }); on('#add', () => { r.rest.left += 30; r.rest.end += 30000; r.rest.all = Math.max(r.rest.all, r.rest.left); paint(); });
     on('#list', all); on('#quit', () => ask('Leave this workout?', 'Your sets are saved. You can continue from the Today screen.', 'Leave', () => { save(); app.release(); app.hush(); Today(); }, 'Keep going'));
     paint(); app.every(tick, 200);
+  }
+  /** The machine is taken: do it later, or do something that trains the same thing. */
+  function busy() {
+    const r = data().run, i = cur(), open2 = r.items.some((x, q) => q !== r.i && x.sets.length < x.want), l = i.sets.length ? [] : G.swaps(data(), i.id, r.items.map(x => x.id)), mine = new Set(G.backups(data(), GX[i.id].group)), go = () => { typing = null; holding = null; r.note = ''; save(); app.dlg.close(); player(); cue(); };
+    modal(`<h2>Skip ${low(i.id)} for now</h2>${open2 ? '<button class="btn" id="wait">Do it later</button>' : ''}${l.length ? `<div class="stack"><h2>Or do this instead</h2><ul class="list">${l.map(id => `<li><button class="item" data-swap="${id}">${thumb(id)}<span class="grow"><b>${GX[id].name}</b><br><span class="mute small">${mine.has(id) ? 'Your backup' : GX[id].job}</span></span></button></li>`).join('')}</ul><p class="mute small">Just for this workout.</p></div>` : ''}<button class="link" data-close>Back to workout</button>`, () => {
+      on('#wait', () => { const x = r.items.splice(r.i, 1)[0]; r.items.push(x); if (r.items[r.i].sets.length >= r.items[r.i].want) r.i = open(r); go(); }, app.dlg);
+      on('[data-swap]', b => { r.items[r.i] = make(b.dataset.swap, i.main && !!GX[b.dataset.swap].big); go(); }, app.dlg);
+    });
   }
   function all() {
     const r = data().run, n = setsIn(r);

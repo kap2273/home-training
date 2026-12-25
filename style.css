@@ -116,3 +116,6 @@ nav button{max-width:104px}.seg.wide button{flex:1;padding:0 10px}.seg.wide{back
 .lrow{display:flex;align-items:center;gap:10px}.pill{flex:none;min-width:64px;min-height:44px;border:1.5px solid #ffffff2e;background:none;border-radius:99px;font-weight:600;font-size:16px;padding:0 14px}
 .sets li{padding:10px 0;gap:16px}.in input[type=date]{background:none;text-align:left;-webkit-appearance:none;appearance:none}dialog .load,dialog .in{background:var(--card2)}
 #restpill{position:fixed;right:max(var(--pad),calc(50vw - 218px));bottom:calc(env(safe-area-inset-bottom) + 80px);min-height:50px;padding:0 20px;border:0;border-radius:99px;background:var(--text);color:var(--ink);font-weight:650;box-shadow:0 6px 24px #000a;z-index:2}#restpill.up{bottom:calc(env(safe-area-inset-bottom) + 152px)}
+
+/* Best order */
+.place{width:22px;flex:none;font-size:20px!important;color:var(--mute)}.say{padding:12px 0}.card .item{padding:10px 0;gap:10px;min-height:56px}

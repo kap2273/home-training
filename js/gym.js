@@ -109,6 +109,8 @@ add('abs', 'kneeraise', 'Captain’s chair knee raise', 'body', 0, ['Rest your f
 add('abs', 'pallof', 'Cable anti-twist press', 'stack', 10, ['Stand side-on to the cable, handle at your chest.', 'Press straight out and don’t let it turn you.', 'Finish one side, then switch.'], { side: 1, lo: 10, hi: 15, rest: 60 });
 add('abs', 'twist', 'Russian twist with a dumbbell', 'db', 10, ['Sit with your knees bent and lean back a little.', 'Turn your ribs from side to side.', 'Count both sides as one rep.'], { lo: 10, hi: 15, rest: 60 });
 
+for (const id of ['g_chestpress', 'g_goblet', 'g_bicycle']) GX[id].pick = 0; // the starter set has one exercise per job
+for (const id of ['g_pecdeck', 'g_legext']) GX[id].pick = 1;
 for (const id of ['g_bridge', 'g_slbridge', 'g_pushup']) GX[id].free = 1;
 for (const id of ['g_goblet', 'g_overhead', 'g_twist', 'g_dbrow', 'g_conc']) GX[id].one = 1; // one dumbbell, not one in each hand
 export const UNIT = 'lb', SETS = 3, HARD_LO = 5, HARD_HI = 8;
@@ -121,11 +123,67 @@ const min = e => e.kind === 'bar' ? (e.start < 45 ? e.start : 45) : e.kind === '
 /** The usual jump for an exercise. The person can change it to fit their gym's plates or stack. */
 export const stepOf = (g, id) => g.step?.[id] || GX[id].up;
 export const picked = (g, group) => (g.picks[group] || []).filter(id => GX[id]);
-/** The exercises for a day, main lifts first. */
+/** The muscles of a day, the focus muscle first. */
+export const groupsOf = (g, groups) => groups.includes(g.focus) ? [g.focus, ...groups.filter(k => k !== g.focus)] : groups;
+/** The exercises for a day. The first big lift leads, unless the person chose the order or a focus muscle. */
 export function dayItems(g, groups) {
-  const list = groups.flatMap(k => picked(g, k)), first = list.find(id => GX[id].big);
-  return [...(first ? [first] : []), ...list.filter(id => id !== first)].map(id => ({ id, main: id === first }));
+  const order = groupsOf(g, groups), list = order.flatMap(k => picked(g, k)), first = list.find(id => GX[id].big), own = groups.includes(g.focus) || g.sorted?.[order[0]];
+  return (own || !first ? list : [first, ...list.filter(id => id !== first)]).map(id => ({ id, main: id === first }));
 }
+
+// ---- Comparing exercises ----
+/**
+ * What each exercise is for. Jobs are listed by how much they matter for the muscle; `at` is their place in the workout.
+ * Within a job the best choice for a beginner comes first: stable, easy to load, trains the muscle through a long range.
+ */
+const JOBS = {
+  chest: [['Middle chest', 1, 'bench chestpress dbbench pushup'], ['Upper chest', 2, 'incdb incpress incbench'], ['Chest squeeze', 4, 'pecdeck cablefly lowfly dbfly'], ['Lower chest', 3, 'dips declinebench'], ['Chest stretch', 5, 'pullover']],
+  back: [['Back width', 2, 'latpull closepull pullup chinup'], ['Back thickness', 3, 'cablerow dbrow machinerow row tbar', 2], ['Whole back', 1, 'deadlift'], ['Lats only', 4, 'straightpd'], ['Upper traps', 5, 'shrug']],
+  shoulders: [['Front and overall size', 1, 'dbpress shoulderpress ohp arnold'], ['Side, for width', 2, 'latraise cableraise'], ['Rear shoulder', 3, 'facepull reardelt'], ['Front only', 4, 'frontraise']],
+  biceps: [['Main curl', 1, 'dbcurl inccurl curl cablecurl preacher conc'], ['Outer arm and forearm', 2, 'hammer ropecurl']],
+  triceps: [['Long part of the triceps', 2, 'overhead cableoh skull'], ['Side of the triceps', 3, 'pushdown ropepush dbkick'], ['Heavy triceps press', 1, 'closebench benchdip']],
+  legs: [['Quads and overall size', 1, 'legpress squat hack goblet'], ['Hamstrings', 5, 'legcurl lyingcurl'], ['Front of the thigh', 4, 'legext'], ['Hamstring stretch', 2, 'rdl'], ['One leg at a time', 3, 'bulgarian lunge stepup'], ['Inner thigh', 6, 'adductor']],
+  glutes: [['Main glute lift', 1, 'hipthrust bridge slbridge'], ['Glute stretch', 2, 'backext pullthrough sumo'], ['Side and upper glutes', 3, 'kickback abductor']],
+  calves: [['Main calf muscle', 1, 'calfraise presscalf dbcalf'], ['Lower calf', 2, 'seatcalf']],
+  abs: [['Lower abs', 1, 'legraise kneeraise revcrunch flutter climbers'], ['Side abs', 2, 'russian bicycle twist heeltap sideplank pallof'], ['Core hold', 4, 'plank hollow deadbug'], ['Upper abs', 3, 'cablecrunch crunch toetouch situp']],
+};
+for (const [k, jobs] of Object.entries(JOBS)) jobs.forEach(([job, at, ids, cap = 1], rank) => ids.split(' ').forEach((id, i) => { const e = GX['g_' + id]; if (e?.group !== k) throw Error(id); Object.assign(e, { job, at, rank, cap, place: i }); }));
+export const MOST = { chest: 4, back: 4, legs: 4, shoulders: 3, abs: 3, biceps: 2, triceps: 2, glutes: 2, calves: 2 };
+const NEED = { chest: 3, back: 2, legs: 3, shoulders: 3, abs: 2, biceps: 2, triceps: 2, glutes: 1, calves: 1 };
+/** 1 when the log shows progress, -1 when it has stopped, 0 when it's too early to say. */
+export function trend(g, id) {
+  const p = sessions(g, id).map(x => power(best(x.sets, id), id)); if (p.length < 3) return 0;
+  const top = Math.max(...p.slice(0, -2)); return p.at(-1) > p[0] * 1.03 && Math.max(...p.slice(-2)) >= top ? 1 : p.length >= 6 && Math.max(...p.slice(-3)) <= Math.max(...p.slice(0, -3)) ? -1 : 0;
+}
+const score = (g, id) => 10 - GX[id].place + trend(g, id) * 3 + (sessions(g, id).length >= 2 ? 1 : 0);
+/** Big, tiring lifts first and small ones last. */
+export const bestOrder = (g, ids) => { const v = new Map(ids.map(id => [id, score(g, id)])); return [...ids].sort((a, b) => GX[a].at - GX[b].at || v.get(b) - v.get(a) || GX[a].place - GX[b].place); };
+/** Compares the exercises added for one muscle: which to do and in what order, which only repeat another one, and what's missing. */
+export function review(g, group) {
+  const mine = picked(g, group), focus = g.focus === group ? 1 : 0, most = MOST[group] + focus, floor = focus ? MOST[group] : group === 'calves' ? 1 : 2;
+  const byRank = [...mine].sort((a, b) => GX[a].rank - GX[b].rank || score(g, b) - score(g, a) || GX[a].place - GX[b].place), keep = [], n = {};
+  for (const id of byRank) if (!n[GX[id].job] && keep.length < most) { keep.push(id); n[GX[id].job] = 1; }
+  for (const id of byRank) if (!keep.includes(id) && keep.length < most && n[GX[id].job] < GX[id].cap) { keep.push(id); n[GX[id].job]++; }
+  for (const id of byRank) if (!keep.includes(id) && keep.length < floor) keep.push(id);
+  const drop = mine.filter(id => !keep.includes(id)).map(id => { const twin = keep.find(x => GX[x].job === GX[id].job); return { id, twin, why: twin ? `Does the same job as ${GX[twin].name.toLowerCase()}${trend(g, twin) > 0 ? ', and you’re improving on that one' : ''}.` : `You already have ${keep.length} exercises, which is enough for one workout.` }; });
+  const free = mine.length && mine.filter(id => GX[id].free).length > mine.length / 2, add = [];
+  if (mine.length) for (const [job, , ids] of JOBS[group].slice(0, NEED[group] + focus)) {
+    if (keep.length + add.length >= most || keep.some(id => GX[id].job === job)) continue; const all = ids.split(' ').map(x => 'g_' + x);
+    add.push({ id: all.find(id => backups(g, group).includes(id)) || (free && all.find(id => GX[id].free)) || all[0], why: `Nothing here trains this yet: ${job.toLowerCase()}.` });
+  }
+  const order = bestOrder(g, keep), moved = order.some((id, i) => id !== mine.filter(x => keep.includes(x))[i]);
+  return { keep: order, drop, add, moved, changed: moved || !!drop.length || !!add.length, sig: [focus, ...mine].join() };
+}
+/** Exercises set aside: out of the daily workout, kept for swaps. */
+export const backups = (g, group) => (g.extra?.[group] || []).filter(id => GX[id] && !picked(g, group).includes(id));
+/** Adds an exercise where it belongs in the workout. */
+export function addPick(g, id) {
+  const k = GX[id].group, l = picked(g, k).filter(x => x !== id), i = l.findIndex(x => GX[x].at > GX[id].at);
+  g.picks = { ...g.picks, [k]: i < 0 ? [...l, id] : [...l.slice(0, i), id, ...l.slice(i)] }; g.extra = { ...g.extra, [k]: backups(g, k) };
+}
+export function setPicks(g, group, ids) { const out = [...picked(g, group), ...backups(g, group)].filter(id => !ids.includes(id)); g.picks = { ...g.picks, [group]: ids }; g.extra = { ...g.extra, [group]: [...new Set(out)] }; g.sorted = { ...g.sorted, [group]: true }; }
+/** What to do instead when a machine is busy: backups first, then others that do the same job. */
+export function swaps(g, id, used) { const k = GX[id].group, b = backups(g, k), same = x => GX[x].job === GX[id].job; return [...new Set([...b.filter(same), ...b, ...Object.keys(GX).filter(x => GX[x].group === k && same(x)).sort((x, y) => GX[x].place - GX[y].place)])].filter(x => x !== id && !used.includes(x)).slice(0, 5); }
 export const range = (id, main) => main ? [HARD_LO, HARD_HI] : [GX[id].lo, GX[id].hi];
 /** Every past session of one exercise, oldest first. */
 export const sessions = (g, id) => g.history.flatMap(h => { const x = h.items.find(i => i.id === id && i.sets.length); return x ? [{ date: h.date, main: x.main, sets: x.sets }] : []; });
