@@ -232,15 +232,10 @@ export function buildWorkout(p, levels, index, opt = {}) {
 
 // ---- Dates ----
 export const nextTraining = (days, from) => { for (let i = 0; i < 7; i++) { const d = addDays(from, i); if (days.includes(parse(d).getDay())) return d; } return from; };
-// A missed workout moves forward to today; later workouts keep to the chosen days.
-export function schedule(state, count, now = today()) {
-  const out = []; let date = state.nextDue < now ? now : state.nextDue;
-  for (let i = 0; i < count; i++) {
-    out.push({ date, index: state.done + i, movedFrom: i === 0 && state.nextDue < now ? state.nextDue : '' });
-    date = nextTraining(state.profile.days, addDays(date, 1));
-  }
-  return out;
-}
+/** Workouts follow an order, not the calendar. For date estimates, this many a week are spread out like this. */
+export const SPREAD = { 1: [1], 2: [1, 4], 3: [1, 3, 5], 4: [1, 2, 4, 5], 5: [1, 2, 3, 4, 5], 6: [1, 2, 3, 4, 5, 6] };
+/** The next workouts in the order. The first one waits until it's done; after a workout the next one opens the day after. */
+export const schedule = (state, count, now = today()) => Array.from({ length: count }, (_, i) => ({ index: state.done + i, due: i === 0 && state.nextDue <= now }));
 
 // ---- Goal dates: walk through the real plan, day by day, and note when each exercise is reached. ----
 const HORIZON = 365 * 12; let memo = ['', null];

@@ -120,6 +120,17 @@ export const fresh = () => ({ days: DEFAULT_DAYS.map(x => [...x]), next: 0, pick
 const join = l => l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l.at(-1)}`;
 export const dayName = groups => { const n = join(groups.map(g => GROUPS[g].toLowerCase())); return n ? n[0].toUpperCase() + n.slice(1) : 'Empty day'; };
 const min = e => e.kind === 'bar' ? (e.start < 45 ? e.start : 45) : e.kind === 'body' ? 0 : 5;
+/** First weights by experience: a rough guess that the first sets correct. */
+const EXP = { some: [1.5, 1.25], lots: [2, 1.6] };
+export function startOf(g, id) { const e = GX[id], x = EXP[g.exp]?.[e.big ? 0 : 1] || 1; return x === 1 || e.kind === 'body' ? e.start : Math.max(e.start, Math.round(e.start * x / 5) * 5); }
+/** Exercises that load an area the person marked as painful. */
+const RISKY = {
+  w: 'bench incbench declinebench dips pushup dbfly pullover ohp arnold frontraise curl skull closebench benchdip plank sideplank climbers',
+  k: 'squat hack goblet legext lunge bulgarian stepup climbers',
+  b: 'deadlift row tbar squat goblet rdl sumo pullthrough backext ohp russian twist situp legraise flutter hollow bicycle',
+};
+export const PAIN = { w: 'wrists or shoulders', k: 'knees or ankles', b: 'lower back' };
+export const careful = (g, id) => (g.pain || []).find(k => RISKY[k]?.split(' ').includes(id.slice(2))) || '';
 /** The usual jump for an exercise. The person can change it to fit their gym's plates or stack. */
 export const stepOf = (g, id) => g.step?.[id] || GX[id].up;
 export const picked = (g, group) => (g.picks[group] || []).filter(id => GX[id]);
@@ -161,14 +172,14 @@ export const bestOrder = (g, ids) => { const v = new Map(ids.map(id => [id, scor
 /** Compares the exercises added for one muscle: which to do and in what order, which only repeat another one, and what's missing. */
 export function review(g, group) {
   const mine = picked(g, group), focus = g.focus === group ? 1 : 0, most = MOST[group] + focus, floor = focus ? MOST[group] : group === 'calves' ? 1 : 2;
-  const byRank = [...mine].sort((a, b) => GX[a].rank - GX[b].rank || score(g, b) - score(g, a) || GX[a].place - GX[b].place), keep = [], n = {};
+  const byRank = mine.filter(id => !careful(g, id)).sort((a, b) => GX[a].rank - GX[b].rank || score(g, b) - score(g, a) || GX[a].place - GX[b].place), keep = [], n = {};
   for (const id of byRank) if (!n[GX[id].job] && keep.length < most) { keep.push(id); n[GX[id].job] = 1; }
   for (const id of byRank) if (!keep.includes(id) && keep.length < most && n[GX[id].job] < GX[id].cap) { keep.push(id); n[GX[id].job]++; }
   for (const id of byRank) if (!keep.includes(id) && keep.length < floor) keep.push(id);
-  const drop = mine.filter(id => !keep.includes(id)).map(id => { const twin = keep.find(x => GX[x].job === GX[id].job); return { id, twin, why: twin ? `Does the same job as ${GX[twin].name.toLowerCase()}${trend(g, twin) > 0 ? ', and you’re improving on that one' : ''}.` : `You already have ${keep.length} exercises, which is enough for one workout.` }; });
+  const drop = mine.filter(id => !keep.includes(id)).map(id => { const twin = keep.find(x => GX[x].job === GX[id].job); return { id, twin, why: careful(g, id) ? `It can load your ${PAIN[careful(g, id)]}, which you marked as painful.` : twin ? `Does the same job as ${GX[twin].name.toLowerCase()}${trend(g, twin) > 0 ? ', and you’re improving on that one' : ''}.` : `You already have ${keep.length} exercises, which is enough for one workout.` }; });
   const free = mine.length && mine.filter(id => GX[id].free).length > mine.length / 2, add = [];
   if (mine.length) for (const [job, , ids] of JOBS[group].slice(0, NEED[group] + focus)) {
-    if (keep.length + add.length >= most || keep.some(id => GX[id].job === job)) continue; const all = ids.split(' ').map(x => 'g_' + x);
+    if (keep.length + add.length >= most || keep.some(id => GX[id].job === job)) continue; const all = ids.split(' ').map(x => 'g_' + x).filter(id => !careful(g, id)); if (!all.length) continue;
     add.push({ id: all.find(id => backups(g, group).includes(id)) || (free && all.find(id => GX[id].free)) || all[0], why: `Nothing here trains this yet: ${job.toLowerCase()}.` });
   }
   const order = bestOrder(g, keep), moved = order.some((id, i) => id !== mine.filter(x => keep.includes(x))[i]);
@@ -183,7 +194,35 @@ export function addPick(g, id) {
 }
 export function setPicks(g, group, ids) { const out = [...picked(g, group), ...backups(g, group)].filter(id => !ids.includes(id)); g.picks = { ...g.picks, [group]: ids }; g.extra = { ...g.extra, [group]: [...new Set(out)] }; g.sorted = { ...g.sorted, [group]: true }; }
 /** What to do instead when a machine is busy: backups first, then others that do the same job. */
-export function swaps(g, id, used) { const k = GX[id].group, b = backups(g, k), same = x => GX[x].job === GX[id].job; return [...new Set([...b.filter(same), ...b, ...Object.keys(GX).filter(x => GX[x].group === k && same(x)).sort((x, y) => GX[x].place - GX[y].place)])].filter(x => x !== id && !used.includes(x)).slice(0, 5); }
+export function swaps(g, id, used) { const k = GX[id].group, b = backups(g, k), same = x => GX[x].job === GX[id].job; return [...new Set([...b.filter(same), ...b, ...Object.keys(GX).filter(x => GX[x].group === k && same(x)).sort((x, y) => GX[x].place - GX[y].place)])].filter(x => x !== id && !used.includes(x) && !careful(g, x)).slice(0, 5); }
+
+// ---- A first plan from the setup answers ----
+export const SPLITS = {
+  2: [['chest', 'triceps', 'legs'], ['back', 'biceps', 'shoulders', 'abs']],
+  3: [['chest', 'shoulders', 'triceps'], ['back', 'biceps', 'abs'], ['legs', 'glutes', 'calves']],
+  4: DEFAULT_DAYS,
+  5: [['chest'], ['back', 'abs'], ['legs', 'glutes', 'calves'], ['shoulders'], ['biceps', 'triceps']],
+  6: [['chest', 'shoulders', 'triceps'], ['back', 'biceps', 'abs'], ['legs', 'glutes', 'calves'], ['chest', 'shoulders', 'triceps'], ['back', 'biceps', 'abs'], ['legs', 'glutes', 'calves']],
+};
+const FEWER = { 2: { chest: 2, triceps: 1, legs: 3, back: 2, biceps: 1, shoulders: 2, abs: 1 }, 3: { chest: 2, shoulders: 2, triceps: 1, back: 2, biceps: 1, abs: 2 }, 6: { chest: 2, shoulders: 2, triceps: 1, back: 2, biceps: 1, abs: 2, legs: 3 } };
+const LOTS = { dbpress: 'ohp', legpress: 'squat', cablerow: 'row', dbcurl: 'curl' };
+/** Starter exercises for each muscle, short enough for every day to fit in about an hour. */
+export function starter(g, n) {
+  for (const k in GROUPS) {
+    const ids = [], most = FEWER[n]?.[k] || MOST[k];
+    for (const e of Object.values(GX).filter(e => e.group === k && e.pick).sort((a, b) => a.rank - b.rank || a.place - b.place)) {
+      const best = g.exp === 'lots' && LOTS[e.id.slice(2)] ? 'g_' + LOTS[e.id.slice(2)] : e.id, id = [best, e.id, ...Object.keys(GX).filter(x => GX[x].group === k && GX[x].job === e.job)].find(x => !careful(g, x) && !ids.includes(x));
+      if (id && ids.length < most) ids.push(id);
+    }
+    g.picks = { ...g.picks, [k]: bestOrder(g, ids) }; g.fine = { ...g.fine, [k]: review(g, k).sig };
+  }
+}
+/** Sets the gym up from the answers. Exercises and history that already exist are never replaced. */
+export function setup(g, { days, exp, pain }) {
+  g.exp = exp; g.pain = pain;
+  if (g.days.length !== days) { g.days = SPLITS[days].map(d => [...d]); g.next = 0; }
+  if (!g.history.length && !Object.values(g.picks).some(l => l.length)) starter(g, days);
+}
 export const range = (id, main) => main ? [HARD_LO, HARD_HI] : [GX[id].lo, GX[id].hi];
 /** Every past session of one exercise, oldest first. */
 export const sessions = (g, id) => g.history.flatMap(h => { const x = h.items.find(i => i.id === id && i.sets.length); return x ? [{ date: h.date, main: x.main, sets: x.sets }] : []; });
@@ -207,7 +246,7 @@ const lighter = (e, w, step) => clean(e, Math.min(w - step, Math.round(w * .9 / 
 export function suggest(g, id, main, today) {
   const e = GX[id], [lo, hi] = range(id, main), step = stepOf(g, id), all = sessions(g, id), last = all.at(-1);
   const plan = (w, r, how, why) => ({ w, r, lo, hi, sets: SETS, how, why, last });
-  if (!last) return plan(e.start, lo, 'new', e.kind === 'body' ? 'First time. Use your body weight.' : 'First time. Start light, and I’ll adjust after each set.');
+  if (!last) return plan(startOf(g, id), lo, 'new', e.kind === 'body' ? 'First time. Use your body weight.' : 'First time. Start light, and I’ll adjust after each set.');
   const w = working(last.sets, lo), at = last.sets.filter(s => s.w === w), n = at.length, low = Math.min(...at.map(s => s.r)), hard = at.filter(s => s.feel === 'hard').length, more = bump(id), easy = at.filter(s => s.feel === 'easy').length, away = days(last.date, today);
   if (e.kind === 'body' && !w) return low >= hi && hard <= n / 2 ? plan(0, hi, 'up', isHold(id) ? `You reached ${hi} seconds. Try a harder one.` : `You reached ${hi}. Go slower, or add a small weight.`) : plan(0, Math.max(1, Math.min(hi, low + (hard > n / 2 ? 0 : more))), low + more > lo ? 'rep' : 'same', isHold(id) ? 'Try for 5 more seconds than last time.' : 'Try for one more rep than last time.');
   if (away >= 21) return plan(lighter(e, w, step), lo, 'down', `It’s been ${Math.floor(away / 7)} weeks, so start a little lighter.`);

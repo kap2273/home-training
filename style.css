@@ -119,3 +119,6 @@ nav button{max-width:104px}.seg.wide button{flex:1;padding:0 10px}.seg.wide{back
 
 /* Best order */
 .place{width:22px;flex:none;font-size:20px!important;color:var(--mute)}.say{padding:12px 0}.card .item{padding:10px 0;gap:10px;min-height:56px}
+
+/* Setup: days a week */
+.days.five{grid-template-columns:repeat(5,1fr)}.days.five .opt{font-size:20px}

@@ -1,5 +1,6 @@
 import { EX, CHAINS, GROUPS, GOALS } from './exercises.js';
 import * as P from './planner.js';
+import * as G from './gym.js';
 import * as flat from './figure.js';
 import * as body from './body.js';
 import { MUSCLES } from './moves.js';
@@ -12,6 +13,7 @@ const load = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch
 let S = load() || {};
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { notice('Could not save', 'Your phone did not let the app save. Free up some storage and try again.'); } };
 const fmt = (s, o = { weekday: 'long', month: 'long', day: 'numeric' }) => P.parse(s).toLocaleDateString(undefined, o);
+const esc = t => String(t ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const clock = sec => { sec = Math.max(0, Math.floor(sec)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; };
 const amount = (e, n) => e.type === 'hold' ? `${n} sec${e.side ? ' each side' : ''}` : `${n} rep${n === 1 ? '' : 's'}${e.side ? ' each side' : ''}`;
 let timer = 0, revive = null;
@@ -36,15 +38,16 @@ const works = id => { const n = Object.entries(MUSCLES[id]).sort((a, b) => b[1] 
 
 function show(html, { full = false, tab = '' } = {}) {
   clearInterval(timer); fig.stop(); revive = null; waiting.length = 0;
-  app.className = full ? 'full' : ''; if (!full) { void app.offsetWidth; app.className = 'enter'; } app.innerHTML = (MODED.includes(tab) ? `<div class="seg wide" id="mode" role="group" aria-label="Where you train">${[['home', 'Home'], ['gym', 'Gym']].map(([v, n]) => `<button data-mode="${v}" aria-pressed="${(S.mode === 'gym') === (v === 'gym')}">${n}</button>`).join('')}</div>` : '') + html;
-  if (MODED.includes(tab)) on('[data-mode]', b => { if ((S.mode || 'home') === b.dataset.mode) return; S.mode = b.dataset.mode; save(); TABS[tab](); $(`[data-mode=${S.mode}]`).focus({ preventScroll: true }); });
+  app.className = full ? 'full' : ''; if (!full) { void app.offsetWidth; app.className = 'enter'; } app.innerHTML = (MODED.includes(tab) && both() ? `<div class="seg wide" id="mode" role="group" aria-label="Where you train">${[['home', 'Home'], ['gym', 'Gym']].map(([v, n]) => `<button data-mode="${v}" aria-pressed="${(S.mode === 'gym') === (v === 'gym')}">${n}</button>`).join('')}</div>` : '') + html;
+  if (MODED.includes(tab) && both()) on('[data-mode]', b => { if ((S.mode || 'home') === b.dataset.mode) return; S.mode = b.dataset.mode; save(); TABS[tab](); $(`[data-mode=${S.mode}]`).focus({ preventScroll: true }); });
   thumbs(app); tabs.hidden = !tab;
   if (tab) tabs.innerHTML = ['Today', 'Plan', 'Exercises', 'Progress', 'Profile'].map(t => `<button data-tab="${t}" ${t === tab ? 'aria-current="page"' : ''}>${icon(t)}${t}</button>`).join('');
   scrollTo(0, 0);
   const h = app.querySelector('h1'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
 }
 const on = (sel, fn, root = app) => root.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => fn(b)));
-const TABS = { Today, Plan, Exercises, Progress, Profile }, MODED = ['Today', 'Plan', 'Exercises', 'Progress'], inGym = () => S.mode === 'gym';
+const TABS = { Today, Plan, Exercises, Progress, Profile }, MODED = ['Today', 'Plan', 'Exercises', 'Progress'], place = () => S.profile?.place || 'both', both = () => place() === 'both', inGym = () => place() === 'gym' || (both() && S.mode === 'gym');
+const hello = () => S.profile.name ? `<p class="mute">Hi ${esc(S.profile.name)}</p>` : '';
 tabs.addEventListener('click', e => { const t = e.target.closest('[data-tab]')?.dataset.tab; if (t) TABS[t](); });
 
 function modal(html, after) { dlg.innerHTML = `<div class="stack gap">${html}</div>`; if (!dlg.open) dlg.showModal(); thumbs(dlg); on('[data-close]', () => dlg.close(), dlg); after?.(); }
@@ -85,7 +88,7 @@ function swapPick(m) {
 
 // ---------- Setup ----------
 let D, step;
-const blank = () => ({ units: 'metric', days: [], equipment: [], pain: [], tests: {}, goal: '', goals: [], date: '', activity: '' });
+const blank = () => ({ units: 'metric', days: [], equipment: [], pain: [], tests: {}, goal: '', goals: [], date: '' });
 const opt = (k, v, name, sub, o = {}) => `<button class="opt" data-k="${k}" data-v="${v}" aria-pressed="${!!o.on}" ${o.off ? 'disabled' : ''}><b>${name}</b>${sub ? `<span>${sub}</span>` : ''}</button>`;
 const field = (id, label, unit, v, o = '') => `<label class="field" for="${id}">${label}<span class="in"><input id="${id}" type="number" inputmode="${o.includes('step') ? 'decimal' : 'numeric'}" value="${v ?? ''}" ${o}><span class="mute">${unit}</span></span></label>`;
 const read = (id, lo, hi, what) => { const v = $('#' + id).value, n = Number(v); if (v === '' || !Number.isFinite(n) || n < lo || n > hi) { $('#' + id).focus(); throw Error(`Enter ${what} between ${lo} and ${hi}.`); } return n; };
@@ -93,21 +96,18 @@ const whole = (...a) => Math.round(read(...a));
 const need = (ok, m) => { if (!ok) throw Error(m); };
 const DAYN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-// The soonest realistic date, from the answers so far.
 const draftLevels = () => !S.profile || JSON.stringify(S.profile.tests) !== JSON.stringify(D.tests) ? P.startLevels(D) : S.levels;
-const bestDate = () => P.soonest(D, draftLevels());
-const basis = p => JSON.stringify([p.goals, [...p.days].sort(), p.tests, p.pain, p.equipment]);
-let seenBasis = '';
-/** True when answers that affect the date changed since the date was last chosen. */
-const remade = () => { const b = basis(D), old = seenBasis || (S.profile ? basis(S.profile) : b); seenBasis = b; return old !== b; };
 const picks = (k, list, look) => `<div class="bodies">${Object.entries(list).map(([v, b]) => `<button class="opt body" data-k="${k}" data-v="${v}" aria-pressed="${D[k] === v}">${body.ok() ? `<img src="${body.snap('stand', look(v), {}, 170, 215, { pad: 1, az: 20, crop: true })}" alt="">` : ''}<b>${b.name}</b></button>`).join('')}</div>`;
+const atHome = () => D.place !== 'gym', atGym = () => D.place !== 'home', perWeek = (k, now) => `<div class="days five" role="group" aria-label="Days a week">${[2, 3, 4, 5, 6].map(n => `<button class="opt" data-k="${k}" data-v="${n}" aria-pressed="${+now === n}">${n}</button>`).join('')}</div>`;
 const STEPS = [
-  { title: 'About you', sub: 'This stays on your phone.', html: () => {
+  { title: 'Where will you train?', sub: 'You only get the questions that fit.', html: () => [['home', 'At home', 'Bodyweight workouts, no gym needed'], ['gym', 'At the gym', 'Machines, cables and weights'], ['both', 'Both', 'Switch between them any day']].map(([v, n, t]) => opt('place', v, n, t, { on: D.place === v })).join(''), read: () => need(D.place, 'Choose one to continue.') },
+  { title: 'What’s your name?', sub: 'It stays on your phone.', html: () => `<label class="field" for="name">Name<span class="in"><input id="name" type="text" maxlength="30" autocomplete="given-name" autocapitalize="words" value="${esc(D.name)}"></span></label>`, read: () => { const n = $('#name').value.trim(); if (!n) { $('#name').focus(); throw Error('Enter your name to continue.'); } D.name = n; } },
+  { title: 'About you', sub: 'Sets your daily protein and water goals.', html: () => {
       const im = D.units === 'imperial', inch = D.height ? Math.round(D.height / 2.54) : 0;
       return `<div class="two">${opt('units', 'metric', 'cm and kg', '', { on: !im })}${opt('units', 'imperial', 'ft and lb', '', { on: im })}</div>
       ${field('age', 'Age', 'years', D.age)}
       ${im ? `<div class="two">${field('ft', 'Height', 'ft', inch ? Math.floor(inch / 12) : '')}${field('inch', '&nbsp;', 'in', inch ? inch % 12 : '', 'aria-label="Height, inches"')}</div>${field('weight', 'Weight', 'lb', D.weight ? Math.round(D.weight * 2.2046) : '')}` : `${field('height', 'Height', 'cm', D.height ? Math.round(D.height) : '')}${field('weight', 'Weight', 'kg', D.weight ? Math.round(D.weight * 10) / 10 : '', 'step="0.1"')}`}
-      <label class="field" for="sex">Sex, for the calorie estimate<span class="in"><select id="sex"><option value="">Choose</option>${[['female', 'Female'], ['male', 'Male'], ['none', 'Prefer not to say']].map(([v, n]) => `<option value="${v}" ${D.sex === v ? 'selected' : ''}>${n}</option>`).join('')}</select></span></label>`; },
+      <label class="field" for="sex">Sex<span class="in"><select id="sex"><option value="">Choose</option>${[['female', 'Female'], ['male', 'Male'], ['none', 'Prefer not to say']].map(([v, n]) => `<option value="${v}" ${D.sex === v ? 'selected' : ''}>${n}</option>`).join('')}</select></span></label>`; },
     read: () => {
       D.age = whole('age', 13, 100, 'an age');
       if (D.units === 'imperial') { const f = whole('ft', 3, 8, 'feet'), i = whole('inch', 0, 11, 'inches'); D.height = (f * 12 + i) * 2.54; D.weight = read('weight', 60, 660, 'a weight') / 2.2046; }
@@ -115,56 +115,63 @@ const STEPS = [
       D.sex = $('#sex').value; need(D.sex, 'Choose an option for sex.');
     } },
   { title: 'Which is closest to you now?', sub: 'This becomes the person who shows you each exercise. It’s only a starting point, so a rough match is fine.', html: () => { D.figure ||= D.sex === 'male' ? 'male' : 'female'; return `<div class="two">${opt('figure', 'female', 'Female figure', '', { on: D.figure === 'female' })}${opt('figure', 'male', 'Male figure', '', { on: D.figure === 'male' })}</div>${picks('body', P.NOW, v => P.look({ figure: D.figure, body: v, aim: 'toned' }))}`; }, read: () => need(D.body, 'Choose the closest body type.') },
-  { title: 'How active is a normal day?', sub: 'Not counting workouts. This is for your calorie estimate later.', html: () => [['low', 'Mostly sitting', 'Desk work or studying'], ['mid', 'On my feet some of the time', 'Regular walking or standing'], ['high', 'On my feet most of the day', 'Physical work or lots of walking']].map(([v, n, s]) => opt('activity', v, n, s, { on: D.activity === v })).join(''), read: () => need(D.activity, 'Choose one to continue.') },
-  { title: 'Any pain or injuries?', sub: 'I’ll leave out exercises that load these areas. Leave blank if there are none.', html: () => [['w', 'Wrists or shoulders'], ['k', 'Knees or ankles'], ['b', 'Lower back']].map(([v, n]) => opt('pain', v, n, '', { on: D.pain.includes(v) })).join('') + '<p class="mute small">If you have a medical condition, are pregnant or are recovering from an injury, check with a doctor before you start.</p>', read() {} },
-  { title: 'What can you use?', sub: 'Leave blank for just the floor, a wall and a chair.', html: () => [['table', 'Heavy, stable table', 'For rows. It must not tip.'], ['bar', 'Pull-up bar', 'At home or in a park'], ['band', 'Resistance bands'], ['dip', 'Dip bars or rings']].map(([v, n, s]) => opt('equipment', v, n, s, { on: D.equipment.includes(v) })).join(''), read() {} },
-  { title: 'Quick strength test', sub: 'Warm up, then do as many as you can with good form. Rest between tests. A careful guess is fine too.', html: () => field('pushups', 'Full push-ups in a row', 'reps', D.tests.pushups) + field('squats', 'Squats in a row', 'reps', D.tests.squats) + field('plank', 'Longest plank', 'sec', D.tests.plank) + (D.equipment.includes('bar') ? field('pullups', 'Pull-ups in a row', 'reps', D.tests.pullups) : '') + '<p class="mute small">Can’t do any? Enter 0. The plan starts from there.</p>',
-    read: () => { D.tests = { pushups: whole('pushups', 0, 200, 'push-ups'), squats: whole('squats', 0, 500, 'squats'), plank: whole('plank', 0, 1200, 'plank seconds'), pullups: D.equipment.includes('bar') ? whole('pullups', 0, 60, 'pull-ups') : 0 }; } },
-  { title: 'What are your goals?', sub: 'Pick as many as you like. The more skills you pick, the longer each one takes.', html: () => Object.entries(GOALS).map(([k, g]) => { const no = P.goalBlocked(D, k); return opt('goals', k, g.name, no || (k === 'strength' ? 'Balanced training for your whole body' : 'Skill'), { on: !no && D.goals.includes(k), off: no }); }).join(''), read: () => { D.goals = Object.keys(GOALS).filter(k => D.goals.includes(k) && !P.goalBlocked(D, k)); need(D.goals.length, 'Choose at least one goal to continue.'); D.goal = D.goals[0]; } },
   { title: 'What do you want to work toward?', sub: 'Your person starts as you are now and builds muscle as you get stronger.', html: () => picks('aim', P.AIM, v => P.look({ figure: D.figure, body: D.body, aim: v }, P.fullGain())) + '<p class="mute small">These pictures are for motivation. Real results depend on your body, food, sleep and time.</p>', read: () => need(D.aim, 'Choose one to continue.') },
-  { title: 'Which days can you train?', sub: 'Three to five days works best. The plan switches between muscles so they can recover.', html: () => `<div class="days">${[1, 2, 3, 4, 5, 6, 0].map(d => `<button class="opt" data-k="days" data-v="${d}" aria-label="${DAYN[d]}" aria-pressed="${D.days.includes(d)}">${DAYN[d][0]}</button>`).join('')}</div>`, read: () => need(D.days.length, 'Choose at least one day.') },
-  { title: 'When do you want to reach it?', sub: 'The soonest realistic date is suggested for you. You can change it.', html: () => { const best = bestDate(), gs = P.goalPlans({ ...D, date: best }, draftLevels()); if (!D.date || remade() || D.auto !== false) { D.date = best; D.auto = true; } return `<label class="field" for="date">Target date<span class="in"><input id="date" type="date" min="${P.addDays(P.today(), 7)}" value="${D.date}"></span></label><button class="link" id="best" ${D.date === best ? 'hidden' : ''}>Use the soonest date, ${fmt(best, { month: 'short', day: 'numeric', year: 'numeric' })}</button>${gs.length > 1 ? `<div class="card stack gap"><h2>When you’d reach each one</h2><ul class="list">${gs.map(g => `<li class="row" style="padding:12px 0"><span>${GOALS[g.key].name}</span><span class="mute" style="flex:none">${when(g)}</span></li>`).join('')}</ul></div>` : ''}<p class="mute small">Worked out from your strength test and the workouts in your plan. It assumes you do most of them.</p>`; }, read: () => { D.date = $('#date').value; need(D.date && D.date >= P.addDays(P.today(), 7) && D.date <= P.addDays(P.today(), 7300), 'Choose a date at least one week away and within 20 years.'); } },
+  { title: 'Any pain or injuries?', sub: 'I’ll leave out exercises that load these areas. Pick all that apply.', html: () => [['w', 'Wrists or shoulders'], ['k', 'Knees or ankles'], ['b', 'Lower back']].map(([v, n]) => opt('pain', v, n, '', { on: D.pain.includes(v) })).join('') + opt('pain', 'none', 'None', '', { on: D.noPain && !D.pain.length }) + '<p class="mute small">If you have a medical condition, are pregnant or are recovering from an injury, check with a doctor before you start.</p>', read: () => need(D.pain.length || D.noPain, 'Choose an area, or None.') },
+  { title: 'What do you eat?', sub: 'So the quick protein buttons show food you eat.', html: () => Object.entries(DIETS).map(([v, n]) => opt('food', v, n, '', { on: D.food === v })).join(''), read: () => need(D.food, 'Choose one to continue.') },
+  { title: 'What can you use at home?', when: atHome, sub: 'Leave blank for just the floor, a wall and a chair.', html: () => [['table', 'Heavy, stable table', 'For rows. It must not tip.'], ['bar', 'Pull-up bar', 'At home or in a park'], ['band', 'Resistance bands'], ['dip', 'Dip bars or rings']].map(([v, n, s]) => opt('equipment', v, n, s, { on: D.equipment.includes(v) })).join(''), read() {} },
+  { title: 'Quick strength test', when: atHome, sub: 'Warm up, then do as many as you can with good form. Rest between tests. A careful guess is fine too.', html: () => field('pushups', 'Full push-ups in a row', 'reps', D.tests.pushups) + field('squats', 'Squats in a row', 'reps', D.tests.squats) + field('plank', 'Longest plank', 'sec', D.tests.plank) + (D.equipment.includes('bar') ? field('pullups', 'Pull-ups in a row', 'reps', D.tests.pullups) : '') + '<p class="mute small">Can’t do any? Enter 0.</p><button class="btn alt" id="unsure">I’m not sure, start me easy</button>',
+    read: () => { D.tests = { pushups: whole('pushups', 0, 200, 'push-ups'), squats: whole('squats', 0, 500, 'squats'), plank: whole('plank', 0, 1200, 'plank seconds'), pullups: D.equipment.includes('bar') ? whole('pullups', 0, 60, 'pull-ups') : 0 }; } },
+  { title: 'What are your goals?', when: () => atHome() && P.goalsOf(S.profile || {}).some(k => k && k !== 'strength'), sub: 'Pick as many as you like. The more skills you pick, the longer each one takes.', html: () => Object.entries(GOALS).map(([k, g]) => { const no = P.goalBlocked(D, k); return opt('goals', k, g.name, no || (k === 'strength' ? 'Balanced training for your whole body' : 'Skill'), { on: !no && D.goals.includes(k), off: no }); }).join(''), read: () => { D.goals = Object.keys(GOALS).filter(k => D.goals.includes(k) && !P.goalBlocked(D, k)); need(D.goals.length, 'Choose at least one goal to continue.'); D.goal = D.goals[0]; } },
+  { title: 'How many days a week at home?', when: atHome, sub: 'No fixed days. Your workouts follow an order, and the next one waits for you.', html: () => perWeek('per', D.per) + '<p class="mute small">Three to five works best. With fewer days, each workout trains more muscles.</p>', read: () => need(D.per, 'Choose how many days.') },
+  { title: 'How much gym experience do you have?', when: atGym, sub: 'Sets your first weights and exercises.', html: () => [['new', 'New to it', 'Less than 6 months'], ['some', 'Some', '6 months to 2 years'], ['lots', 'Experienced', 'More than 2 years']].map(([v, n, t]) => opt('exp', v, n, t, { on: D.exp === v })).join(''), read: () => need(D.exp, 'Choose one to continue.') },
+  { title: 'How many days a week at the gym?', when: atGym, sub: 'Sets which muscles you train each day. You can change the order later.', html: () => perWeek('gymDays', D.gymDays), read: () => need(D.gymDays, 'Choose how many days.') },
 ];
 function setup(i = 0) {
-  step = i; const s = STEPS[i];
-  show(`<div class="prog" style="flex:none" role="progressbar" aria-label="Setup progress" aria-valuenow="${i + 1}" aria-valuemin="1" aria-valuemax="${STEPS.length}">${STEPS.map((_, k) => `<i style="--w:${k <= i ? 100 : 0}%"></i>`).join('')}</div>
+  const list = STEPS.filter(x => !x.when || x.when()); step = i; const s = list[i];
+  show(`<div class="prog" style="flex:none" role="progressbar" aria-label="Setup progress" aria-valuenow="${i + 1}" aria-valuemin="1" aria-valuemax="${list.length}">${list.map((_, k) => `<i style="--w:${k <= i ? 100 : 0}%"></i>`).join('')}</div>
     <div class="stack"><h1>${s.title}</h1><p class="mute">${s.sub}</p></div><div class="stack gap">${s.html()}</div>
-    <div class="end stack"><p class="err" role="alert"></p><button class="btn" id="next">${i === STEPS.length - 1 ? 'Make my plan' : 'Continue'}</button><button class="link" id="back">${i ? 'Back' : S.profile ? 'Cancel' : ''}</button></div>`);
+    <div class="end stack"><p class="err" role="alert"></p><button class="btn" id="next">${i === list.length - 1 ? 'Make my plan' : 'Continue'}</button><button class="link" id="back">${i ? 'Back' : S.profile ? 'Cancel' : ''}</button></div>`);
   if (!i && !S.profile) $('#back').remove();
-  if ($('#date')) { const best = bestDate(), mark = () => { D.date = $('#date').value; D.auto = D.date === best; $('#best').hidden = D.auto; }; $('#date').oninput = mark; on('#best', () => { $('#date').value = best; mark(); }); }
+  on('#unsure', () => { for (const k of ['pushups', 'squats', 'plank', 'pullups']) if ($('#' + k)) $('#' + k).value = 0; $('#next').click(); });
+  if ($('#name')) $('#name').onkeydown = e => { if (e.key === 'Enter') $('#next').click(); };
   on('.opt', b => {
     const { k, v } = b.dataset;
-    if (k === 'units') { if (v !== D.units) { D.units = v; const age = $('#age').value, sex = $('#sex').value; D.age = age; D.sex = sex; setup(0); } return; }
+    if (k === 'units') { if (v !== D.units) { D.units = v; const age = $('#age').value, sex = $('#sex').value; D.age = age; D.sex = sex; setup(i); } return; }
     if (k === 'figure') { if (v !== D.figure) { D.figure = v; setup(i); } return; }
-    if (Array.isArray(D[k])) { const x = k === 'days' ? +v : v; D[k] = D[k].includes(x) ? D[k].filter(y => y !== x) : [...D[k], x]; b.setAttribute('aria-pressed', D[k].includes(x)); }
-    else { D[k] = v; app.querySelectorAll(`[data-k=${k}]`).forEach(o => o.setAttribute('aria-pressed', o === b)); }
+    if (k === 'pain') { if (v === 'none') { D.pain = []; D.noPain = !D.noPain; } else { D.noPain = false; D.pain = D.pain.includes(v) ? D.pain.filter(y => y !== v) : [...D.pain, v]; } app.querySelectorAll('[data-k=pain]').forEach(o => o.setAttribute('aria-pressed', o.dataset.v === 'none' ? D.noPain : D.pain.includes(o.dataset.v))); }
+    else if (Array.isArray(D[k])) { const x = v; D[k] = D[k].includes(x) ? D[k].filter(y => y !== x) : [...D[k], x]; b.setAttribute('aria-pressed', D[k].includes(x)); }
+    else { D[k] = /^\d$/.test(v) ? +v : v; app.querySelectorAll(`[data-k=${k}]`).forEach(o => o.setAttribute('aria-pressed', o === b)); }
     $('.err').textContent = '';
   });
-  on('#next', () => { try { s.read(); } catch (e) { $('.err').textContent = e.message; return; } i < STEPS.length - 1 ? setup(i + 1) : goalCheck(); });
+  on('#next', () => { try { s.read(); } catch (e) { $('.err').textContent = e.message; return; } i < list.length - 1 ? setup(i + 1) : ready(); });
   on('#back', () => i ? setup(i - 1) : Today());
 }
 /** An honest date: early, mid or late in the month. */
 const around = d => { const n = P.parse(d).getDate(); return `${n <= 10 ? 'early' : n <= 20 ? 'mid' : 'late'} ${fmt(d, { month: 'long', year: 'numeric' })}`.replace(/^mid /, 'mid-'); };
 const when = g => g.reached ? 'Reached' : around(g.fullDate).replace(/^./, c => c.toUpperCase());
 const goalName = g => GOALS[g.key].name;
-function goalCheck() {
-  D.days.sort();
-  const old = S.profile, retest = !old || JSON.stringify(old.tests) !== JSON.stringify(D.tests), levels = draftLevels();
-  const all = P.goalPlans(D, levels), g = all.reduce((a, b) => b.need > a.need ? b : a), oks = all.filter(x => x.ok).length, month = around;
-  show(`<div class="stack"><h1>${g.ok ? 'Your date looks realistic' : oks ? 'Your date works for some goals' : 'That date is too soon'}</h1><p class="mute">${g.ok ? `You have about ${Math.round(g.available)} weeks. This usually takes around ${g.need}.` : `You have about ${Math.max(1, Math.round(g.available))} weeks. From your starting point, ${all.length > 1 ? 'all of them usually take' : 'this usually takes'} around ${g.need}.`}</p></div>
-    ${all.length > 1 ? `<ul class="list">${all.map(x => `<li style="padding:14px 0"><div class="row"><b>${goalName(x)}</b><span style="flex:none">${when(x)}</span></div><span class="mute small">${x.ok ? x.win : `By your date: ${x.milestone.charAt(0).toLowerCase()}${x.milestone.slice(1)}`}</span></li>`).join('')}</ul>` : `${g.ok ? '' : `<div class="card stack"><p class="mute small">By ${fmt(D.date, { month: 'long', day: 'numeric', year: 'numeric' })}</p><h2>${g.milestone}</h2></div>`}
-    <div class="card stack"><p class="mute small">${when(g)}</p><h2>${goalName(g)}</h2><p class="mute small">${g.win}</p></div>`}
-    <p class="mute small">This is an estimate. Sleep, food and consistency all change it, and the plan adjusts to how your workouts go.</p>
-    <div class="end stack"><button class="btn" id="go">Use this plan</button><button class="link" id="back">Change my date or goals</button></div>`);
-  on('#back', () => setup(STEPS.findIndex(x => x.title.startsWith('What are your goals'))));
+/** The last setup screen: what the answers turned into. */
+function ready() {
+  const old = S.profile, first = !old, count = old?.days?.length;
+  if (atHome()) { if (!count || Math.max(2, Math.min(6, count)) !== D.per) D.days = P.SPREAD[D.per]; } else { if (!D.days.length) D.days = P.SPREAD[3]; if (D.tests.pushups === undefined) D.tests = { pushups: 0, squats: 0, plank: 0, pullups: 0 }; }
+  D.goals = D.goals.filter(k => GOALS[k] && !P.goalBlocked(D, k)); if (!D.goals.length) D.goals = ['strength']; D.goal = D.goals[0];
+  const levels = draftLevels(); if (D.auto !== false || !D.date) { D.auto = true; D.date = P.soonest(D, levels); }
+  const retest = first || JSON.stringify(old.tests) !== JSON.stringify(D.tests), all = atHome() ? P.goalPlans(D, levels) : [], g = structuredClone(S.gym || G.fresh()); if (atGym()) G.setup(g, { days: D.gymDays, exp: D.exp, pain: D.pain });
+  show(`<div class="stack"><h1>Your plan is ready, ${esc(D.name)}</h1><p class="mute">Do the next workout whenever you train. If you miss a day, it waits for you.</p></div>
+    ${atHome() ? `<section class="card stack"><h2>At home</h2><p class="mute">${D.days.length} days a week, about 25 minutes each</p><ul class="list">${all.map(x => `<li style="padding:12px 0"><div class="row"><b>${goalName(x)}</b><span style="flex:none">${when(x)}</span></div><span class="mute small">${x.win}</span></li>`).join('')}</ul></section>` : ''}
+    ${atGym() ? `<section class="card stack"><h2>At the gym</h2><ol class="list">${g.days.map((d, i) => `<li class="row" style="padding:12px 0;justify-content:flex-start"><b class="num place">${i + 1}</b><span>${G.dayName(d)}</span></li>`).join('')}</ol></section>` : ''}
+    <p class="mute small">${atHome() ? 'Dates are estimates. Sleep, food and how often you train all change them.' : 'First weights are a guess. Go lighter if they feel heavy, and the app adjusts.'}</p>
+    <div class="end stack"><button class="btn" id="go">${first ? 'Start' : 'Save my answers'}</button><button class="link" id="back">Change my answers</button></div>`);
+  on('#back', () => setup(0));
   on('#go', () => {
-    const daysChanged = !old || String(old.days) !== String(D.days);
     const fresh = !S.body || old?.body !== D.body, scores = P.bestScores(levels);
-    S = { done: 0, history: [], ...S, rules: 3, profile: D, levels, run: null, tests: retest || !S.tests ? [...(S.tests || []), { date: P.today(), ...D.tests }] : S.tests, body: { gain: fresh ? {} : S.body.gain, best: fresh || retest ? scores : S.body.best, start: fresh || retest ? scores : S.body.start } };
-    if (daysChanged) { const last = S.history.at(-1)?.date; S.nextDue = P.nextTraining(D.days, last === P.today() ? P.addDays(P.today(), 1) : P.today()); }
+    S = { done: 0, history: [], ...S, rules: 3, order: 1, profile: D, levels, run: null, tests: retest || !S.tests ? [...(S.tests || []), { date: P.today(), ...D.tests }] : S.tests, body: { gain: fresh ? {} : S.body.gain, best: fresh || retest ? scores : S.body.best, start: fresh || retest ? scores : S.body.start } };
+    S.nextDue ||= P.today(); if (atGym()) S.gym = g; S.mode = D.place === 'both' ? S.mode || 'gym' : D.place;
     save(); Today();
   });
 }
+/** Plans from before workouts followed an order: the next workout is open now, or tomorrow if today is done. */
+function modernize() { if (!S.profile || S.order) return; S.nextDue = S.history?.at(-1)?.date === P.today() || S.gym?.history.at(-1)?.date === P.today() ? P.addDays(P.today(), 1) : P.today(); S.order = 1; save(); }
 
 // ---------- Tabs ----------
 function mainList(w) {
@@ -174,20 +181,20 @@ function mainList(w) {
 }
 /** The muscles a workout trains hardest, for the orange highlight. */
 const worked = w => { const g = {}; for (const m of w.main) for (const [k, v] of Object.entries(MUSCLES[m.id] || {})) if (v >= .7) g[k] = Math.max(g[k] || 0, v); return g; };
-const gymToday = () => S.gym?.history.at(-1)?.date === P.today();
-function week(atGym = false) {
-  const now = P.today(), first = P.addDays(now, -((P.parse(now).getDay() + 6) % 7)), done = new Set([...S.history, ...(S.gym?.history || [])].map(h => h.date)), plan = new Set(atGym ? [] : P.schedule(S, 7).map(x => x.date < now ? now : x.date));
-  return `<ol class="week" aria-label="This week">${[0, 1, 2, 3, 4, 5, 6].map(i => { const d = P.addDays(first, i), n = P.parse(d), is = done.has(d) ? 'done' : plan.has(d) ? 'plan' : ''; return `<li class="${is} ${d === now ? 'now' : ''}" aria-label="${fmt(d)}${is === 'done' ? ', workout done' : is ? ', workout planned' : ''}"><span aria-hidden="true">${DAYN[n.getDay()].slice(0, 3)}</span><i aria-hidden="true">${n.getDate()}</i></li>`; }).join('')}</ol>`;
+/** Days with a workout are orange. */
+function week() {
+  const now = P.today(), first = P.addDays(now, -((P.parse(now).getDay() + 6) % 7)), done = new Set([...S.history, ...(S.gym?.history || [])].map(h => h.date));
+  return `<ol class="week" aria-label="This week">${[0, 1, 2, 3, 4, 5, 6].map(i => { const d = P.addDays(first, i), n = P.parse(d), is = done.has(d) ? 'done' : ''; return `<li class="${is} ${d === now ? 'now' : ''}" aria-label="${fmt(d)}${is ? ', workout done' : ''}"><span aria-hidden="true">${DAYN[n.getDay()].slice(0, 3)}</span><i aria-hidden="true">${n.getDate()}</i></li>`; }).join('')}</ol>`;
 }
 function Today() {
   if (inGym()) return gym.Today();
-  const now = P.today(), next = P.schedule(S, 1)[0], due = next.date <= now, short = S.short === now, w = workout(next.index, short), finished = S.history.at(-1)?.date === now || gymToday();
+  const now = P.today(), next = P.schedule(S, 1)[0], due = next.due, short = S.short === now, w = workout(next.index, short), before = P.addDays(now, -1), tired = due && S.profile.days.length <= 3 && [S.history, S.gym?.history || []].some(h => h.at(-1)?.date === before);
   const run = S.run, glow = due ? worked(w) : {}, lit = Object.keys(glow).map(k => P.MUSCLE_NAMES[k].toLowerCase());
   show(`${week()}
     ${body.ok() ? `<div class="studio"><div class="stage hero"></div><div class="seg" role="group" aria-label="Your body">${[['Start', 'Day 1'], ['Now', 'Now'], ['Goal', 'Goal']].map(([v, n]) => `<button data-look="${v}" aria-pressed="${v === 'Now'}">${n}</button>`).join('')}</div></div>` : ''}
-    <div class="stack"><h1>${due ? w.name : finished ? 'Done for today' : 'Rest day'}</h1>
-    ${due ? `<p class="facts"><span><b>${w.mins}</b> min</span>${w.main.length ? `<span><b>${w.main.length}</b> exercises</span>` : ''}</p>${lit.length ? `<p class="mute">${(t => t[0].toUpperCase() + t.slice(1))(lit.slice(0, 3).join(', '))}</p>` : ''}` : `<p class="mute">Next: ${w.name}, ${fmt(next.date)}</p>`}
-    ${next.movedFrom ? `<p class="hot">Moved from ${fmt(next.movedFrom)}</p>` : ''}</div>
+    <div class="stack">${hello()}<h1>${due ? w.name : 'Done for today'}</h1>
+    ${due ? `<p class="facts"><span><b>${w.mins}</b> min</span>${w.main.length ? `<span><b>${w.main.length}</b> exercises</span>` : ''}</p>${lit.length ? `<p class="mute">${(t => t[0].toUpperCase() + t.slice(1))(lit.slice(0, 3).join(', '))}</p>` : ''}` : `<p class="mute">Next in your order: ${w.name.charAt(0).toLowerCase()}${w.name.slice(1)}</p>`}
+    ${tired && !run ? '<p class="mute small">You trained yesterday. If you’re sore, rest today. This workout will wait.</p>' : ''}</div>
     ${run ? `<div class="card stack gap"><div><h2>Workout in progress</h2><p class="mute">${run.name}, ${clock(run.elapsed)} so far</p></div><button class="btn" id="resume">Continue workout</button><button class="link" id="drop">Discard it</button></div>` : `<div class="seg wide" role="group" aria-label="Workout length">${[[0, 'Full workout'], [1, 'Short, 10 min']].map(([v, n]) => `<button data-short="${v}" aria-pressed="${short === !!v}">${n}</button>`).join('')}</div><button class="btn ${due ? '' : 'alt'}" id="start">${due ? 'Start workout' : 'Do the next workout now'}</button>`}
     <section>${due ? '' : `<h2>${w.name}</h2>`}${mainList(w)}</section>
     ${!run && P.testDue(S.tests) && P.testList(S.profile).length ? `<section class="card stack gap"><div><h2>Monthly strength test</h2><p class="mute">Takes about 8 minutes. If you’ve improved, your plan moves up.</p></div><button class="btn alt" id="test">Take the test</button></section>` : ''}
@@ -200,7 +207,7 @@ function Today() {
   fuel(); on('#test', () => strengthTest());
   on('[data-short]', b => { S.short = b.dataset.short === '1' ? now : ''; save(); const y = scrollY; Today(); scrollTo(0, y); });
   on('[data-ex]', b => { const m = w.main.find(x => x.id === b.dataset.ex); details(b.dataset.ex, run || !m ? null : { ...m, others: w.main.map(x => x.id) }); });
-  on('#start', () => due ? begin(w) : ask('Train on a rest day?', 'Your muscles get stronger while you rest. If you’re sore, wait until the planned day.', 'Start workout', () => begin(w)));
+  on('#start', () => due ? begin(w) : ask('Train again today?', 'Your muscles get stronger while you rest. If you’re sore, wait until tomorrow.', 'Start workout', () => begin(w)));
   on('#resume', () => { S.run.paused = false; last = Date.now(); if (S.run.t) S.run.t.end = Date.now() + S.run.t.left * 1000; audio(); wake(); player(); });
   on('#drop', () => ask('Discard this workout?', 'The sets you did in it won’t be saved.', 'Discard', () => { S.run = null; save(); Today(); }, 'Keep it'));
 }
@@ -213,17 +220,17 @@ let goalShown = '';
 function Plan() {
   if (inGym()) return gym.Plan();
   const p = S.profile, all = P.goalPlans(p, S.levels), many = all.length > 1, g = all.find(x => x.key === goalShown) || all[0]; goalShown = g.key;
-  const rows = P.schedule(S, 7).map(x => ({ ...x, w: workout(x.index) })), sets = P.weekSets(p, S.levels, S.done), now = P.today();
+  const rows = P.schedule(S, 7).map(x => ({ ...x, w: workout(x.index) })), sets = P.weekSets(p, S.levels, S.done);
   const load = [['push', 'Chest, shoulders, triceps'], ['pull', 'Back and biceps'], ['legs', 'Legs and glutes'], ['core', 'Core'], ['skill', 'Skill practice']].filter(([k]) => sets[k]);
   const goal = x => `<li><button class="item goal" ${many ? `data-goal="${x.key}" aria-pressed="${x === g}"` : 'disabled'}><span class="grow"><b>${goalName(x)}</b><br><span class="mute small">${x.wall ? `Against the wall: ${around(x.wall)}. ` : ''}${x.win}</span></span><span class="when ${x.reached ? 'hot' : ''}">${when(x)}</span></button></li>`;
   show(`<h1>Your plan</h1>
     <section class="card stack gap"><h2>${many ? 'Your goals' : 'Your goal'}</h2><ul class="list">${all.map(goal).join('')}</ul>${g.ok ? '' : `<p class="mute small">By ${fmt(p.date, { month: 'long', day: 'numeric' })}: ${g.milestone.charAt(0).toLowerCase()}${g.milestone.slice(1)}.</p>`}<p class="mute small">${many ? 'Tap a goal to see its steps. ' : ''}Dates are set for your age, weight and strength, and assume you do most workouts. Do it sooner and it counts right away.</p></section>
     <section class="stack" id="steps"><h2>${many ? `Steps to ${goalName(g).charAt(0).toLowerCase()}${goalName(g).slice(1)}`.replace('l-sit', 'L-sit') : 'Your steps'}</h2><ol class="path">${g.steps.map((x, i) => `<li class="${i ? '' : 'here'}"><button class="item" data-ex="${x.id}" data-chain="${x.chain}"><span class="grow"><b>${EX[x.id].name}</b><br><span class="small ${i ? 'mute' : 'hot'}">${i ? around(x.date).replace(/^./, c => c.toUpperCase()) : 'You are here'}</span></span>${thumb(x.id)}</button></li>`).join('')}</ol></section>
-    <section class="card stack gap"><h2>Your training week</h2><ul class="gains">${load.map(([k, n]) => `<li><span>${n}</span><span class="num"><b>${sets[k]}</b> <span class="mute">sets</span></span></li>`).join('')}</ul><p class="mute small">${Math.min(sets.push, sets.pull, sets.legs) >= 10 ? 'Every main muscle gets 10 or more sets a week, the range research links to the most growth.' : 'Research links 10 or more sets a week to the most growth. Adding a training day gets you closer.'}</p></section>
-    <section class="stack"><h2>Next 7 workouts</h2><ul class="list">${rows.map((r, i) => `<li><button class="item" data-row="${i}"><span class="date"><span>${fmt(r.date, { weekday: 'short' })}</span><b class="num">${P.parse(r.date).getDate()}</b></span><span class="grow"><b>${r.w.name}</b><br><span class="mute small">${r.w.main.slice(0, 3).map(m => EX[m.id].low).join(', ').replace(/^./, c => c.toUpperCase()) || 'Stretching and easy movement'}</span></span><span class="chev">${icon('go')}</span></button></li>`).join('')}</ul></section>`, { tab: 'Plan' });
+    <section class="card stack gap"><h2>Your training week</h2><ul class="gains">${load.map(([k, n]) => `<li><span>${n}</span><span class="num"><b>${sets[k]}</b> <span class="mute">sets</span></span></li>`).join('')}</ul><p class="mute small">${Math.min(sets.push, sets.pull, sets.legs) >= 10 ? 'Every main muscle gets 10 or more sets a week, the range research links to the most growth.' : 'Research links 10 or more sets a week to the most growth. Training one more day a week gets you closer.'}</p></section>
+    <section class="stack"><div><h2>Your order</h2><p class="mute small">Do the next one whenever you train. If you miss a day, it waits.</p></div><ul class="list">${rows.map((r, i) => `<li><button class="item" data-row="${i}"><b class="num place">${i + 1}</b><span class="grow"><b>${r.w.name}</b>${i ? '' : ' <span class="hot small">Next</span>'}<br><span class="mute small">${r.w.main.slice(0, 3).map(m => EX[m.id].low).join(', ').replace(/^./, c => c.toUpperCase()) || 'Stretching and easy movement'}</span></span><span class="chev">${icon('go')}</span></button></li>`).join('')}</ul></section>`, { tab: 'Plan' });
   on('[data-ex]', b => details(b.dataset.ex, { chain: b.dataset.chain, path: true }));
   on('[data-goal]', b => { goalShown = b.dataset.goal; const y = scrollY; Plan(); scrollTo(0, y); $(`[data-goal=${goalShown}]`).focus({ preventScroll: true }); });
-  on('[data-row]', b => { const r = rows[b.dataset.row]; modal(`<div><h2>${r.w.name}</h2><p class="mute">${fmt(r.date)}, about ${r.w.mins} min</p></div>${mainList(r.w)}<button class="btn alt" data-close>Close</button>`, () => on('[data-ex]', x => details(x.dataset.ex), dlg)); });
+  on('[data-row]', b => { const r = rows[b.dataset.row]; modal(`<div><h2>${r.w.name}</h2><p class="mute">About ${r.w.mins} min</p></div>${mainList(r.w)}<button class="btn alt" data-close>Close</button>`, () => on('[data-ex]', x => details(x.dataset.ex), dlg)); });
 }
 let group = '';
 function Exercises() {
@@ -237,14 +244,18 @@ function Exercises() {
 }
 function Profile() {
   const swapped = Object.entries(S.swaps || {}).filter(x => x[1]);
-  const p = S.profile, eq = { table: 'table', bar: 'pull-up bar', band: 'bands', dip: 'dip bars or rings' }, pn = { w: 'wrists or shoulders', k: 'knees or ankles', b: 'lower back' };
+  const p = S.profile, hm = place() !== 'gym', eq = { table: 'table', bar: 'pull-up bar', band: 'bands', dip: 'dip bars or rings' }, pn = { w: 'wrists or shoulders', k: 'knees or ankles', b: 'lower back' };
   const row = (a, b) => `<li class="row" style="padding:14px 0"><span class="mute" style="flex:none">${a}</span><span style="text-align:right">${b}</span></li>`;
-  show(`<h1>Profile</h1><ul class="list">${row(P.goalsOf(p).length > 1 ? 'Goals' : 'Goal', P.goalsOf(p).map(k => GOALS[k].name).join(', '))}${row('Training days', [1, 2, 3, 4, 5, 6, 0].filter(d => p.days.includes(d)).map(d => DAYN[d].slice(0, 3)).join(', '))}${row('Equipment', p.equipment.map(e => eq[e]).join(', ') || 'Floor, wall, chair')}${row('Working around', p.pain.map(e => pn[e]).join(', ') || 'Nothing')}<li class="row" style="padding:8px 0"><span class="mute" id="vl">Voice coach</span><button class="switch" id="voice" role="switch" aria-labelledby="vl" aria-checked="${voiceOn()}"></button></li>${swapped.length ? `<li><button class="item" id="swaps" style="padding:14px 0;min-height:0"><span class="mute grow">Lasting swaps</span><span>${swapped.length}</span><span class="chev">${icon('go')}</span></button></li>` : ''}</ul>
+  show(`<h1>Profile</h1><ul class="list">${p.name ? row('Name', esc(p.name)) : ''}${row('Trains', { home: 'At home', gym: 'At the gym', both: 'Home and gym' }[place()])}${hm ? row(P.goalsOf(p).length > 1 ? 'Goals' : 'Goal', P.goalsOf(p).map(k => GOALS[k].name).join(', ')) + `<li><button class="item" id="when" style="padding:14px 0;min-height:0"><span class="mute grow">Target date</span><span>${fmt(p.date, { month: 'short', day: 'numeric', year: 'numeric' })}</span><span class="chev">${icon('go')}</span></button></li>` + row('Home workouts', `${p.days.length} a week`) + row('Equipment', p.equipment.map(e => eq[e]).join(', ') || 'Floor, wall, chair') : ''}${place() === 'home' ? '' : row('Gym order', `${(S.gym || G.fresh()).days.length} days`)}${row('Working around', p.pain.map(e => pn[e]).join(', ') || 'Nothing')}${row('Food', DIETS[p.food] || DIETS.veg)}<li class="row" style="padding:8px 0"><span class="mute" id="vl">Voice coach</span><button class="switch" id="voice" role="switch" aria-labelledby="vl" aria-checked="${voiceOn()}"></button></li>${swapped.length ? `<li><button class="item" id="swaps" style="padding:14px 0;min-height:0"><span class="mute grow">Lasting swaps</span><span>${swapped.length}</span><span class="chev">${icon('go')}</span></button></li>` : ''}</ul>
     <div class="stack"><button class="btn alt" id="edit">Change my answers</button><button class="btn alt" id="backup">Save a backup</button><button class="btn alt" id="restore">Restore a backup</button><button class="link" id="reset">Erase everything</button><input id="file" type="file" accept="application/json,.json" hidden></div>
     <p class="mute small">Everything is stored only on this device. Deleting the app from your home screen erases it, so save a backup first.</p>`, { tab: 'Profile' });
   on('#voice', b => { S.voice = !voiceOn(); save(); b.setAttribute('aria-checked', S.voice); if (S.voice) say('Voice coach is on.'); else hush(); });
   on('#swaps', () => modal(`<h2>Lasting swaps</h2><ul class="list">${swapped.map(([a, b]) => `<li class="row" style="padding:12px 0"><span><b>${EX[b].name}</b><br><span class="mute small">Instead of ${EX[a].low}</span></span><button class="link" data-undo="${a}">Undo</button></li>`).join('')}</ul><button class="btn alt" data-close>Close</button>`, () => on('[data-undo]', b => { delete S.swaps[b.dataset.undo]; save(); dlg.close(); Profile(); }, dlg)));
-  on('#edit', () => { D = structuredClone(p); D.goals = P.goalsOf(p); seenBasis = ''; setup(0); });
+  on('#when', () => {
+    const best = P.soonest(p, S.levels), put = (d, auto) => { S.profile = { ...p, date: d, auto }; save(); dlg.close(); Profile(); };
+    modal(`<h2>Target date</h2><label class="field">Date<span class="in"><input type="date" id="date" min="${P.addDays(P.today(), 7)}" value="${p.date}"></span></label><p class="mute small">The soonest realistic date is ${fmt(best, { month: 'long', day: 'numeric', year: 'numeric' })}.</p><button class="btn" id="keep">Save</button><button class="btn alt" id="best">Use the soonest date</button><button class="link" data-close>Cancel</button>`, () => { on('#keep', () => { const d = $('#date').value; if (d && d >= P.addDays(P.today(), 7)) put(d, d === best); }, dlg); on('#best', () => put(best, true), dlg); });
+  });
+  on('#edit', () => { D = { ...blank(), ...structuredClone(p), goals: P.goalsOf(p), place: place(), per: Math.max(2, Math.min(6, p.days.length)), noPain: !p.pain.length, food: p.food || 'veg' }; const n = S.gym?.days.length; if (n >= 2 && n <= 6) D.gymDays = n; setup(0); });
   on('#backup', async () => {
     const f = new File([JSON.stringify(S)], `training-backup-${P.today()}.json`, { type: 'application/json' });
     if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
@@ -256,7 +267,7 @@ function Profile() {
       const b = JSON.parse(await e.target.files[0].text());
       if (!P.goalsOf(b.profile).every(k => GOALS[k]) || !Array.isArray(b.history) || !Number.isInteger(b.done) || !/^\d{4}-\d\d-\d\d$/.test(b.nextDue) || !Object.values(b.levels).every(l => EX[l.id])) throw 0;
       if (!b.body) throw 0; P.look(b.profile, b.body.gain); P.goalPlans(b.profile, b.levels); P.buildWorkout(b.profile, b.levels, b.done);
-      ask('Replace what’s on this device?', `The backup has ${b.history.length} workouts. Your current plan and history will be overwritten.`, 'Replace', () => { S = { ...b, run: null }; save(); Today(); });
+      ask('Replace what’s on this device?', `The backup has ${b.history.length} workouts. Your current plan and history will be overwritten.`, 'Replace', () => { S = { ...b, run: null }; modernize(); save(); Today(); });
     } catch { notice('Couldn’t open that file', 'Choose a backup file saved from this app.'); }
     if ($('#file')) $('#file').value = '';
   };
@@ -322,11 +333,12 @@ function testDone(got) {
 }
 
 // ---------- Protein and water ----------
-const FOODS = [['Glass of milk', 8], ['Paneer, 100 g', 18], ['Bowl of dal', 9], ['Chickpeas or rajma', 12], ['Bowl of curd', 7], ['Tofu, 100 g', 13], ['Handful of peanuts', 7], ['Protein shake', 24]];
+const DIETS = { all: 'Everything', egg: 'Vegetarian with eggs', veg: 'Vegetarian without eggs', vegan: 'Vegan' }, DAIRY = [['Glass of milk', 8], ['Paneer, 100 g', 18], ['Bowl of dal', 9], ['Chickpeas or rajma', 12], ['Bowl of curd', 7], ['Tofu, 100 g', 13], ['Handful of peanuts', 7], ['Protein shake', 24]];
+const MENU = { veg: DAIRY, egg: [['2 eggs', 12], ...DAIRY], all: [['Chicken, 100 g', 30], ['2 eggs', 12], ['Fish, 100 g', 22], ['Lean beef, 100 g', 26], ['Greek yogurt, 170 g', 17], ...DAIRY], vegan: [['Tofu, 100 g', 13], ['Soya chunks, 50 g dry', 26], ['Bowl of dal', 9], ['Chickpeas or rajma', 12], ['Glass of soy milk', 7], ['Handful of peanuts', 7], ['Vegan protein shake', 20]] };
 const goalFood = () => ({ p: S.aims?.p || P.proteinTarget(S.profile), w: S.aims?.w || P.waterTarget(S.profile) });
 let lastFood = null;
 function fuel() {
-  const el = $('#fuel'); if (!el) return; const day = P.today(), d = S.food?.[day] || { p: 0, w: 0 }, g = goalFood(), pct = (a, b) => Math.min(100, a / b * 100);
+  const el = $('#fuel'); if (!el) return; const day = P.today(), d = S.food?.[day] || { p: 0, w: 0 }, g = goalFood(), FOODS = MENU[S.profile.food] || MENU.veg, pct = (a, b) => Math.min(100, a / b * 100);
   const put = (p, w) => { const x = S.food?.[day] || { p: 0, w: 0 }, all = { ...S.food, [day]: { p: Math.max(0, x.p + p), w: Math.max(0, x.w + w) } }, keep = P.addDays(day, -60); for (const k in all) if (k < keep) delete all[k]; S.food = all; save(); };
   const at = el.querySelector('.chips')?.scrollLeft || 0;
   el.innerHTML = `<div class="row"><h2>Protein and water</h2><button class="link" id="aims" style="padding:0">Goals</button></div>
@@ -485,11 +497,11 @@ function finish() {
     S.body = P.growMuscles(S.profile, S.body, S.body.start, levels, r.log, MUSCLES);
     S.history.push({ date: P.today(), name: r.name, seconds: Math.round(r.elapsed), feel, log: r.log });
     for (const c of changes) { const l = r.log.findLast(x => x.chain === c.chain), n = levels[c.chain]; if (l?.from && n.id === l.from) { const a = P.matchTarget(l.from, l.planned, l.id), b = P.matchTarget(l.from, n.target, l.id), u = EX[l.id].type === 'hold' ? 'sec' : 'reps'; c.text = a === b ? `${EX[l.id].name}: stay at ${a} ${u}` : `${EX[l.id].name}: ${a} → ${b} ${u}`; } }
-    S.levels = levels; if (r.won) { const w = P.winGoal(S.profile, S.levels, r.won); S.profile = w.profile; S.levels = w.levels; const c = changes.find(x => x.chain === GOALS[r.won].chain), l = S.levels[GOALS[r.won].chain]; if (c) { c.dir = 1; c.text = `${EX[l.id].name}: ${amount(EX[l.id], l.target)}`; } } if (r.extra) S.mode = 'gym'; else { S.done++; S.short = ''; S.once = null; S.nextDue = P.nextTraining(S.profile.days, P.addDays(P.today(), 1)); } redate(); S.run = null; save();
+    S.levels = levels; if (r.won) { const w = P.winGoal(S.profile, S.levels, r.won); S.profile = w.profile; S.levels = w.levels; const c = changes.find(x => x.chain === GOALS[r.won].chain), l = S.levels[GOALS[r.won].chain]; if (c) { c.dir = 1; c.text = `${EX[l.id].name}: ${amount(EX[l.id], l.target)}`; } } if (r.extra) S.mode = 'gym'; else { S.done++; S.short = ''; S.once = null; S.nextDue = P.addDays(P.today(), 1); } redate(); S.run = null; save();
     const moved = movedDates(dates);
     const grew = topGains(Object.fromEntries(Object.entries(S.body.gain).map(([k, v]) => [k, v - (before[k] || 0)])));
     const reps = r.log.reduce((t, x) => t + (EX[x.id].type === 'hold' ? 0 : x.done), 0);
-    show(`<div class="stack"><h1>${r.won ? `You did it: ${GOALS[r.won].name.toLowerCase()}` : 'Workout saved'}</h1><p class="mute">${r.extra ? 'Skill practice done' : `Next one: ${fmt(S.nextDue)}`}</p></div><dl class="stats"><div><dt>Time</dt><dd>${clock(r.elapsed)}</dd></div><div><dt>Sets</dt><dd>${r.log.length}</dd></div><div><dt>Reps</dt><dd>${reps}</dd></div></dl>
+    show(`<div class="stack"><h1>${r.won ? `You did it: ${GOALS[r.won].name.toLowerCase()}` : 'Workout saved'}</h1><p class="mute">${r.extra ? 'Skill practice done' : `Next in your order: ${workout(S.done).name}`}</p></div><dl class="stats"><div><dt>Time</dt><dd>${clock(r.elapsed)}</dd></div><div><dt>Sets</dt><dd>${r.log.length}</dd></div><div><dt>Reps</dt><dd>${reps}</dd></div></dl>
       ${body.ok() && r.log.length ? `<div class="stage tall"></div><p>${grew.length ? `<b class="hot">You got stronger.</b> ${grew.slice(0, 4).map(([k, v]) => `${P.MUSCLE_NAMES[k]} +${Math.max(1, Math.round(v * 100))}%`).join(', ')} toward your goal.` : '<span class="mute">No growth this time. That’s normal: your muscles grow when you reach more reps or a harder exercise.</span>'}</p>` : ''}
       ${moved}${changes.length ? `<section class="stack"><h2>Next time</h2><ul class="list">${changes.map(c => `<li style="padding:14px 0" class="${c.dir > 0 ? '' : 'mute'}">${c.text}</li>`).join('')}</ul></section>` : ''}
       <p class="mute small">If anything caused sharp pain, add it under Profile and the plan leaves it out.</p><button class="btn end" id="home">Done</button>`, { full: true });
@@ -510,13 +522,13 @@ const gym = gymScreens({
   get S() { return S; }, show, on, modal, notice, ask, save, thumb, thumbs, fmt, clock, icon, body, fig, STAND, P, FEELS, me, dlg, week, growth, fuel, audio, beep, say, hush, wake, release, practice, Today, redate,
   every: (fn, ms) => { clearInterval(timer); timer = setInterval(fn, ms); }, revive: fn => { revive = fn; },
   /** A gym workout takes the place of a home workout that was due. The home plan keeps its place. */
-  replaceHome: () => { const due = S.nextDue <= P.today(); if (due) S.nextDue = P.nextTraining(S.profile.days, P.addDays(P.today(), 1)); redate(); return due; },
-  skills: () => { if (S.run) return ''; const l = skillPicks().map(x => GROUPS[x.chain].toLowerCase().replace('l-sit', 'L-sit')); return l.join(' and '); },
+  replaceHome: () => { const due = S.nextDue <= P.today(); if (due) S.nextDue = P.addDays(P.today(), 1); redate(); return due && both(); },
+  both, hello, skills: () => { if (S.run || !both()) return ''; const l = skillPicks().map(x => GROUPS[x.chain].toLowerCase().replace('l-sit', 'L-sit')); return l.join(' and '); },
 });
 
 function welcome() {
   D = blank();
-  show(`<div class="stage hero" style="margin-top:4vh"></div><div class="stack"><h1>Get stronger at home, one workout at a time</h1><p class="mute">Answer a few questions and get a bodyweight plan built around your level, your goal and your days.</p></div><button class="btn end" id="go">Set up my plan</button>`, { full: true });
+  show(`<div class="stage hero" style="margin-top:4vh"></div><div class="stack"><h1>Get stronger, one workout at a time</h1><p class="mute">Answer a few questions and get a plan for home, the gym or both.</p></div><button class="btn end" id="go">Set up my plan</button>`, { full: true });
   fig.play($('.stage'), EX.pushup); on('#go', () => setup(0));
 }
 if (S.profile && !S.tests) { S.tests = [{ date: P.today(), ...S.profile.tests }]; save(); } // plans made before the monthly test existed
@@ -526,9 +538,10 @@ if (S.profile && S.levels && S.rules !== 3 && !S.run) {
   if (S.profile.auto) S.profile.date = P.soonest(S.profile, S.levels);
   S.rules = 3; save();
 }
+if (S.profile?.body && S.body) modernize();
 app.innerHTML = '<p class="mute" style="margin:auto">Getting ready…</p>';
 await body.load().catch(e => console.warn('3D is not available, using simple drawings', e));
-if (S.profile && !(S.profile.body && S.body)) { D = { ...blank(), ...S.profile }; S.run = null; setup(1); }
+if (S.profile && !(S.profile.body && S.body)) { D = { ...blank(), ...S.profile }; S.run = null; setup(0); }
 else if (S.profile) { if (S.run) { S.mode = 'home'; if (S.run.i >= S.run.steps.length) finish(); else { S.run.paused = true; Today(); } } else Today(); } else welcome();
 let shown = P.today();
 document.addEventListener('visibilitychange', () => { if (!document.hidden && P.today() !== shown) { shown = P.today(); if ($('[data-tab=Today][aria-current]') && !tabs.hidden) Today(); } });
